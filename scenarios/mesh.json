@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "seed": 42,
+  "duration": 30000,
+  "interval": 380,
+  "timeout": 620,
+  "source": "Host",
+  "sink": "Sink",
+  "nodes": [
+    {"id": "Host", "x": 72, "y": 180},
+    {"id": "A", "x": 302, "y": 70},
+    {"id": "B", "x": 302, "y": 300},
+    {"id": "C", "x": 480, "y": 180},
+    {"id": "D", "x": 658, "y": 70},
+    {"id": "E", "x": 658, "y": 300},
+    {"id": "Sink", "x": 888, "y": 180}
+  ],
+  "links": [
+    {"a": "Host", "b": "A", "ms": 90},
+    {"a": "Host", "b": "B", "ms": 140},
+    {"a": "A", "b": "D", "ms": 110},
+    {"a": "B", "b": "E", "ms": 175},
+    {"a": "A", "b": "C", "ms": 90},
+    {"a": "B", "b": "C", "ms": 95},
+    {"a": "C", "b": "D", "ms": 90},
+    {"a": "C", "b": "E", "ms": 90},
+    {"a": "D", "b": "Sink", "ms": 100},
+    {"a": "E", "b": "Sink", "ms": 135}
+  ],
+  "faults": [
+    {"at": 3400, "duration": 2600, "type": "latency", "target": "A:D", "value": 420},
+    {"at": 6500, "duration": 8500, "type": "cut", "target": "A:D"},
+    {"at": 9000, "duration": 9500, "type": "down", "target": "B"},
+    {"at": 20500, "duration": 3500, "type": "partition", "target": ["Host", "A", "B"]}
+  ]
+}

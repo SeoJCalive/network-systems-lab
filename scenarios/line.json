@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "seed": 42,
+  "duration": 30000,
+  "interval": 380,
+  "timeout": 620,
+  "source": "Host",
+  "sink": "Monitor",
+  "nodes": [
+    {"id": "Host", "x": 100, "y": 180},
+    {"id": "R1", "x": 350, "y": 180},
+    {"id": "R2", "x": 610, "y": 180},
+    {"id": "Monitor", "x": 860, "y": 180}
+  ],
+  "links": [
+    {"a": "Host", "b": "R1", "ms": 100},
+    {"a": "R1", "b": "R2", "ms": 120},
+    {"a": "R2", "b": "Monitor", "ms": 100}
+  ],
+  "faults": [
+    {"at": 1000, "duration": 2300, "type": "loss", "target": "R1:R2", "value": 100, "ackOnly": true},
+    {"at": 7000, "duration": 4000, "type": "cut", "target": "R1:R2"},
+    {"at": 14500, "duration": 5500, "type": "congestion", "target": "Monitor:R2", "value": 800}
+  ]
+}

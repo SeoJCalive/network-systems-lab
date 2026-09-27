@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "seed": 42,
+  "duration": 30000,
+  "interval": 380,
+  "timeout": 620,
+  "source": "Host",
+  "sink": "Sink",
+  "nodes": [
+    {"id": "Host", "x": 85, "y": 185},
+    {"id": "A", "x": 330, "y": 65},
+    {"id": "B", "x": 630, "y": 65},
+    {"id": "C", "x": 330, "y": 305},
+    {"id": "D", "x": 630, "y": 305},
+    {"id": "Sink", "x": 875, "y": 185}
+  ],
+  "links": [
+    {"a": "Host", "b": "A", "ms": 110},
+    {"a": "A", "b": "B", "ms": 85},
+    {"a": "B", "b": "Sink", "ms": 110},
+    {"a": "Host", "b": "C", "ms": 140},
+    {"a": "C", "b": "D", "ms": 100},
+    {"a": "D", "b": "Sink", "ms": 120}
+  ],
+  "faults": [
+    {"at": 1750, "duration": 3250, "type": "partition", "target": ["Host", "A", "C"]},
+    {"at": 8000, "duration": 3000, "type": "down", "target": "B"},
+    {"at": 12500, "duration": 5000, "type": "loss", "target": "A:B", "value": 65}
+  ]
+}
