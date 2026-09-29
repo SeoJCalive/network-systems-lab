@@ -1,0 +1,118 @@
+"""The same bounded v1 document drives the terminal, browser and workers."""
+import json
+import re
+from pathlib import Path
+
+PRESETS = Path(__file__).resolve().parents[1] / 'scenarios'
+MODES = ('fixed', 'dv', 'ls')
+
+
+def edge(a, b):
+    return ':'.join(sorted((a, b)))
+
+
+def require(ok, error):
+    if not ok:
+        raise ValueError(error)
+
+
+def fields(obj, keys):
+    require(isinstance(obj, dict) and set(obj) == set(keys.split()), f'Expected fields: {keys}')
+
+
+def number(obj, key, low, high):
+    x = obj[key]
+    require(type(x) is int and low <= x <= high, f'{key}: expected integer {low}..{high}')
+
+
+def group(s, key, low, high):
+    require(isinstance(s[key], list) and low <= len(s[key]) <= high, f'{key}: expected {low}..{high} items')
+    return s[key]
+
+
+def validate(s):
+    fields(s, 'version seed duration interval timeout source sink nodes links faults')
+    number(s, 'version', 1, 1)
+    number(s, 'seed', 0, 2**31 - 1)
+    number(s, 'duration', 1000, 120000)
+    number(s, 'interval', 100, 10000)
+    number(s, 'timeout', 50, 20000)
+    nodes, edges = set(), set()
+    for n in group(s, 'nodes', 2, 20):
+        fields(n, 'id x y')
+        name = n['id']
+        require(isinstance(name, str) and re.fullmatch('[a-zA-Z][a-zA-Z0-9_-]{0,9}', name)
+                and name not in nodes, 'Invalid or duplicate node id')
+        nodes.add(name)
+        number(n, 'x', 60, 900)
+        number(n, 'y', 50, 325)
+
+    def pair(a, b):
+        require(isinstance(a, str) and isinstance(b, str) and a != b and a in nodes and b in nodes,
+                'Expected two distinct nodes in the graph')
+
+    pair(s['source'], s['sink'])
+    for link in group(s, 'links', 0, 60):
+        fields(link, 'a b ms')
+        pair(link['a'], link['b'])
+        key = edge(link['a'], link['b'])
+        require(key not in edges, f'Duplicate link {key}')
+        edges.add(key)
+        number(link, 'ms', 1, 1000)
+    for f in group(s, 'faults', 0, 100):
+        require(isinstance(f, dict), 'Expected fault object')
+        kind = f.get('type')
+        keys = 'type at duration target'
+        if kind in ('loss', 'latency', 'congestion'):
+            keys += ' value'
+        if kind == 'loss' and 'ackOnly' in f:
+            keys += ' ackOnly'
+            require(type(f['ackOnly']) is bool, 'ackOnly: expected boolean')
+        fields(f, keys)
+        number(f, 'at', 0, s['duration'] - 1)
+        number(f, 'duration', 1, s['duration'] - f['at'])
+        if 'value' in f:
+            number(f, 'value', 1, 100 if kind == 'loss' else 2000)
+        t = f['target']
+        if kind == 'partition':
+            group(f, 'target', 1, len(nodes) - 1)
+            require(all(isinstance(n, str) and n in nodes for n in t) and len(set(t)) == len(t),
+                    'Expected a subset of distinct nodes')
+        elif kind in ('pause', 'down'):
+            require(isinstance(t, str) and t in nodes, 'Unknown process')
+        else:
+            require(kind in ('cut', 'loss', 'latency', 'congestion'), 'Unknown fault type')
+            require(isinstance(t, str) and t in edges, 'Expected sorted link id (A:B)')
+    return s
+
+
+def load(path):
+    return validate(json.loads(Path(path).read_text(encoding='utf-8')))
+
+
+def profiles(s, name, faults):
+    """Only incident link changes go to a worker; never send routes or remote state."""
+    result = {}
+    for link in s['links']:
+        a, b = link['a'], link['b']
+        if name not in (a, b):
+            continue
+        p = dict(ms=link['ms'], cut=False, loss=0, ack=0, service=0)
+        key = edge(a, b)
+        for f in faults:
+            t, kind = f['target'], f['type']
+            if kind == 'partition':
+                p['cut'] |= (a in t) != (b in t)
+            elif t == key:
+                if kind == 'cut':
+                    p['cut'] = True
+                elif kind == 'latency':
+                    p['ms'] += f['value']
+                elif kind == 'congestion':
+                    p['service'] = max(p['service'], f['value'])
+                elif kind == 'loss':
+                    p['ack'] = max(p['ack'], f['value'])
+                    if not f.get('ackOnly'):
+                        p['loss'] = max(p['loss'], f['value'])
+        result[b if a == name else a] = p
+    return result
