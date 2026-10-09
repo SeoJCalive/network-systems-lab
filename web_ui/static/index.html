@@ -1,91 +1,63 @@
 <!doctype html>
 <html lang="ko">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>NW Runtime Web UI</title>
-    <link rel="stylesheet" href="/app.css" />
-  </head>
-  <body>
-    <div class="app-shell">
-      <header class="summary-card" aria-label="runtime summary">
-        <div>
-          <h1>NW Runtime · Node-first Dashboard</h1>
-          <p>liveness lamp / reported state / traffic activity 분리</p>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Network Systems Lab</title>
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <svg class="mark" viewBox="0 0 36 32" aria-hidden="true">
+      <path d="M5 16h6L22 5h9M11 16l11 11h9" stroke="currentColor" fill="none" stroke-width="3"/>
+      <circle cx="5" cy="16" r="5"/><circle cx="30" cy="5" r="5"/><circle cx="30" cy="27" r="5"/>
+    </svg>
+    <h1>Network Systems Lab</h1>
+    <span class="host">TCP &nbsp;127.0.0.1 <span id="controller"></span></span>
+    <div class="spacer"></div>
+    <button id="import" data-icon="upload" class="quiet"></button><input id="file" type="file" accept=".json" hidden>
+    <button id="export" data-icon="download" class="quiet"></button>
+  </header>
+  <div id="notice" role="alert" hidden></div>
+  <main>
+    <section class="tools">
+      <div class="group">
+        <label><span data-text="scenario"></span><select id="preset"></select></label>
+        <label><span data-text="mode"></span><select id="mode"></select></label>
+        <button id="compare" data-icon="compare"></button>
+      </div>
+      <div class="group">
+        <span id="status"></span>
+        <button id="run"></button>
+        <button id="inject" data-icon="bolt" class="primary"></button>
+      </div>
+    </section>
+    <div id="comparison" hidden></div>
+    <div class="work">
+      <section class="stage">
+        <div class="legend"><span id="counts"></span><div class="spacer"></div><span class="dots data">DATA</span><span class="dots ack">ACK</span><span class="dots fault" data-text="fault"></span><button class="quiet" id="info" data-icon="info"></button></div>
+        <div id="graph"></div>
+        <div class="transport">
+          <button id="play" class="quiet"></button><output id="elapsed"></output>
+          <div class="rail"><div id="markers"></div><input id="seek" type="range" min="0" step="1" value="0"></div>
+          <span id="duration"></span><button id="follow"></button>
         </div>
-        <div id="summary-metrics" class="summary-metrics" aria-live="polite"></div>
-      </header>
-
-      <main class="main-stack">
-        <section class="diagram-card" aria-label="구조 다이어그램">
-          <div class="diagram-heading">
-            <h2>구조 다이어그램</h2>
-            <button id="node-power-button" class="node-power-button" type="button" aria-label="노드 전원 제어" data-power-state="unknown">
-              <span class="power-icon" aria-hidden="true"></span>
-              <span class="power-copy">
-                <strong id="node-power-label">전원 확인</strong>
-                <small id="node-power-hint">노드 상태 확인 중</small>
-              </span>
-            </button>
-          </div>
-          <div class="diagram-scroll">
-            <div id="diagram-canvas" class="diagram-canvas" data-testid="diagram-overlay-host">
-              <svg id="data-path-svg" class="data-path-svg" viewBox="0 0 1460 700" fill="none" aria-hidden="true">
-                <defs>
-                  <marker id="arrow-blue" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
-                    <path d="M0,0 L10,5 L0,10 z" fill="#0ea5e9"></path>
-                  </marker>
-                  <marker id="arrow-gray" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
-                    <path d="M0,0 L10,5 L0,10 z" fill="#94a3b8"></path>
-                  </marker>
-                  <marker id="arrow-green" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
-                    <path d="M0,0 L10,5 L0,10 z" fill="#10b981"></path>
-                  </marker>
-                  <marker id="arrow-orange" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
-                    <path d="M0,0 L10,5 L0,10 z" fill="#f97316"></path>
-                  </marker>
-                  <marker id="arrow-red" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto">
-                    <path d="M0,0 L10,5 L0,10 z" fill="#ef4444"></path>
-                  </marker>
-                </defs>
-                <g id="data-path" data-testid="data-path"></g>
-              </svg>
-              <div class="path-label">primary + backup data-plane chain</div>
-              <div id="node-layer" class="node-layer"></div>
-              <aside id="detail-inspector" class="detail-inspector-overlay" data-testid="node-detail-inspector" data-overlay="diagram" data-detail-state="closed" hidden>
-                <div id="detail-inspector-inner" class="detail-inspector-inner"></div>
-              </aside>
-            </div>
-          </div>
-        </section>
-
-        <section class="control-strip" aria-label="명령 팔레트">
-          <div>
-            <h2>명령 팔레트</h2>
-            <p id="runtime-status" aria-live="polite">runtime 연결 대기</p>
-          </div>
-          <div class="control-groups">
-            <div class="control-group control-group-system" aria-label="전체 제어">
-              <span class="control-group-title">전체</span>
-              <div class="command-buttons">
-                <button data-command="start">전체 시작</button>
-                <button data-command="pause">전체 정지</button>
-                <button data-command="reset">전체 초기화</button>
-              </div>
-            </div>
-            <div class="control-group control-group-fault" aria-label="장애 스위치">
-              <span class="control-group-title">장애 스위치</span>
-              <div id="fault-switches" class="switch-grid"></div>
-            </div>
-            <div class="control-group control-group-node" aria-label="노드 스위치">
-              <span class="control-group-title">노드 스위치</span>
-              <div id="node-switches" class="switch-grid"></div>
-            </div>
-          </div>
-        </section>
-
-      </main>
+      </section>
+      <aside>
+        <div id="totals"></div>
+        <section id="chart"></section>
+        <section class="schedule"><h2 data-text="schedule"></h2><div id="schedule"></div></section>
+      </aside>
     </div>
-    <script src="/app.js"></script>
-  </body>
+    <section class="trace">
+      <div class="bar">
+        <nav><button id="events" data-icon="list"></button><button id="processes" data-icon="cpu"></button><button id="faults" data-icon="bolt"></button></nav>
+        <div class="spacer"></div><select id="filter"></select><button id="logDownload" data-icon="download" class="quiet"></button>
+      </div>
+      <div class="scroll"><table><thead id="columns"></thead><tbody id="rows"></tbody></table></div>
+    </section>
+  </main>
+  <dialog id="dialog"><div class="bar"><h2 id="title"></h2><button id="close" class="quiet" data-icon="x"></button></div><div id="body"></div></dialog>
+</body>
 </html>
