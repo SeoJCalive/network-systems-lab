@@ -203,7 +203,7 @@ class Node:
             now = time.monotonic()
             if now >= start + self.s['duration'] / 1000:
                 return
-            seq += 1
+            seq = max(seq, int((now - start) / step)) + 1
             self.seen.add(seq)
             self.emit('send', id=seq)
             self.task(self.forward(dict(kind='DATA', id=seq, sent=now, cpu=seq * 17 % 101,

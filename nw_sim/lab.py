@@ -90,7 +90,7 @@ class Run:
         send(writer, dict(scenario=self.scenario | {'faults': []}, token=self.token, ports=self.ports,
                           mode=self.mode, profiles=profiles(self.scenario, name, self.active)))
         if self.start and name == self.scenario['source']:
-            send(writer, dict(start=self.start))
+            send(writer, dict(start=self.start + .16))
 
     async def terminate(self, name):
         proc = self.processes.pop(name)
@@ -154,8 +154,13 @@ class Run:
             self.start = time.monotonic()
             self.status = 'running'
             send(self.channels[self.scenario['source']][0], dict(start=self.start + .16))
+            previous = -1
             while not self.stop.is_set():
                 now = self.elapsed
+                for f in self.scenario['faults']:
+                    if previous < f['at'] and f['at'] + f['duration'] <= now:
+                        self.log('', 'missed', fault=f)
+                previous = now
                 if now >= self.scenario['duration']:
                     break
                 for name, proc in self.processes.items():
