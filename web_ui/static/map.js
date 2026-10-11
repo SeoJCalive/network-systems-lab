@@ -58,10 +58,11 @@ export function topology(root, s, detail) {
       const faults=f.active.filter(a=>a.target===id);
       const ms=l.ms+faults.reduce((v,a)=>v+(a.type==='latency'?a.value:0),0);
       const off=!f.connections.has(id)||[l.a,l.b].some(v=>f.nodes.get(v).status!=='running');
-      const cls=off?'broken':faults.length?'impaired':route.has(id)?'active':'';
+      const idle=[l.a,l.b].every(v=>['exit','idle'].includes(f.nodes.get(v).status));
+      const cls=idle?'':off?'broken':faults.length?'impaired':route.has(id)?'active':'';
       path.setAttribute('class',cls);
       label.className=`wire-label ${cls}`;
-      const text=off?'×':faults.length?(faults[0].type==='loss'?`${faults[0].value}%`:L[faults[0].type]):`${ms} ms`;
+      const text=off&&!idle?'×':faults.length?(faults[0].type==='loss'?`${faults[0].value}%`:L[faults[0].type]):`${ms} ms`;
       if(label.textContent!==text) label.textContent=text;
       label.title=`${id} · ${ms} ms`;
     }

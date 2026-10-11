@@ -271,6 +271,10 @@ function table(f) {
   }
   $('columns').innerHTML='<tr>'+heads.map(h=>`<th>${L[h]}</th>`).join('')+'</tr>';
   $('rows').innerHTML=rows.map(row=>`<tr>${row.map(cell=>`<td>${cell}</td>`).join('')}</tr>`).join('')||`<tr><td colspan="6">${L.empty}</td></tr>`;
+  for (const tr of $('rows').rows) {
+    const cell=tr.lastElementChild;
+    if(cell) cell.title=cell.textContent;
+  }
 }
 for(const id of ['events','processes','faults']) $(id).onclick=()=>{
   tab=id;lastRow=null;
@@ -290,14 +294,14 @@ function tick(now) {
   lastTick=now;
   const lag=ended(run)?0:Math.max(0,120-(now-lastPoll));
   const t=Math.floor(cursor??Math.max(0,r.elapsed-lag));
-  if(run.frame?.t===t&&lastRow!==null&&!playing&&run.frame.index===run.events.length) return;
+  if(run.frame?.t===t&&lastRow!==null&&!playing&&run.frame.index===run.events.length&&$('play').title===L.play) return;
   const f=snapshot(run,t);
   drawMap(f);
   $('elapsed').textContent=stamp(t).slice(0,-2);
   $('seek').value=t;
   $('seek').style.setProperty('--at',`${100*t/run.scenario.duration}%`);
   button('play',live()||playing?'freeze':'play',live()||playing?L.freeze:L.play,true);
-  $('follow').textContent=live()?L.live:busy?L.jumpLive:cursor!==null?L.back:L[r.status];
+  $('follow').textContent=live()?L.live:busy?L.jumpLive:cursor!==null||run!==current()?L.back:L[r.status];
   $('follow').disabled=cursor===null&&run===current();
   $('follow').className=live()?'live':'';
   $('counts').textContent=`${L.processes} ${[...f.nodes.values()].filter(n=>n.pid&&n.status!=='exit').length}  ·  TCP ${f.connections.size}`;

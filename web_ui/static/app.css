@@ -33,6 +33,26 @@ aside{border-left:1px solid var(--line);display:flex;flex-direction:column;min-w
 .scroll{overflow:auto;max-height:max(260px,calc(100vh - 640px));border-block:1px solid var(--line)}table{width:100%;border-collapse:collapse;text-align:left;font-size:13px;white-space:nowrap;table-layout:fixed}th{background:var(--soft);font-weight:500;font-size:12px;color:var(--dim);position:sticky;top:0}th,td{padding:8px 15px;overflow:hidden;text-overflow:ellipsis}td{border-top:1px solid var(--line);height:36px}td:first-child,td:nth-child(3){font:13px var(--mono)}th:not(:last-child){width:13%}th:first-child{width:16%}tbody tr:hover{background:var(--soft)}
 #comparison{display:flex;border:1px solid var(--line);border-bottom:0}#comparison button{border:0;flex:1;flex-direction:column;height:auto;padding:10px}#comparison .selected{background:var(--soft);box-shadow:inset 0 -2px var(--accent)}
 dialog{border:1px solid var(--line);padding:22px;width:min(420px,94%);color:inherit}dialog::backdrop{background:#0003}dialog h2{font-size:17px}dialog p{margin:16px 0;line-height:1.7;word-break:keep-all}dialog label{display:flex;align-items:center;justify-content:space-between;margin:14px 0}dialog label:has([type=checkbox]){display:inline-flex;gap:6px;margin:0 12px 0 0}dialog input[type=number]{width:110px}dialog .primary{width:100%;margin-top:24px}dl{display:grid;grid-template-columns:auto 1fr;gap:16px}dt{color:var(--dim)}dd{margin:0;text-align:right;overflow-wrap:anywhere}#notice{position:fixed;top:12px;left:50%;transform:translateX(-50%);background:var(--ink);color:white;padding:10px;z-index:4}
+.work{box-shadow:0 2px 5px #273c5510}
+.device{box-shadow:0 2px 3px #1b395a1a,inset 0 -2px 0 #193d6310}
+.selected .device{box-shadow:0 2px 4px #12386228,inset 0 1px #ffffff2e,inset 0 -2px #14385c30}
+.machine:enabled:hover .device{box-shadow:0 0 0 4px #145daa22}
+.machine:enabled:active .device{transform:scale(.96)}
+.machine[data-state=exit] .device{box-shadow:none}
+button:not(.machine,.wire-label,.quiet,nav button,#schedule button,#comparison button),select{box-shadow:0 1px 2px #2739570d}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #3683eb;outline-offset:3px}
+#markers i{height:3px}#markers{pointer-events:none}
+#seek::-webkit-slider-thumb{box-shadow:0 0 0 2px white,0 1px 4px #19375173}
+#seek:focus-visible{outline-offset:8px}
+#play svg{stroke-width:2.8}#chart polyline{stroke-linecap:round;stroke-linejoin:round}
+#schedule button:enabled:hover{background:#edf2f8}
+dialog{box-shadow:0 10px 40px #1227422b}
+@media(prefers-reduced-motion:no-preference){
+  .device,.wires path,button:not(.wire-label){transition:background-color .16s,color .16s,box-shadow .16s,stroke .16s,border-color .16s}
+  dialog[open]{animation:appear .13s ease-out}
+  @keyframes appear{from{opacity:0;transform:translateY(4px)}}
+}
+@media(prefers-reduced-motion:reduce){.packets{display:none}}
 body{letter-spacing:-.015em;-webkit-font-smoothing:antialiased}
 h1{font-weight:700}header .quiet,.quiet{color:var(--dim)}
 button,select,input,dialog{border-radius:6px}button,select{border-color:#cbd4df}button:enabled:hover,select:enabled:hover{border-color:#9faebf}
