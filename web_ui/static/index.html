@@ -1,63 +1,101 @@
 <!doctype html>
 <html lang="ko">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Network Systems Lab</title>
-  <link rel="stylesheet" href="app.css">
-  <script type="module" src="app.js"></script>
-</head>
-<body>
-  <header>
-    <svg class="mark" viewBox="0 0 36 32" aria-hidden="true">
-      <path d="M5 16h6L22 5h9M11 16l11 11h9" stroke="currentColor" fill="none" stroke-width="3"/>
-      <circle cx="5" cy="16" r="5"/><circle cx="30" cy="5" r="5"/><circle cx="30" cy="27" r="5"/>
-    </svg>
-    <h1>Network Systems Lab</h1>
-    <span class="host">TCP &nbsp;127.0.0.1 <span id="controller"></span></span>
-    <div class="spacer"></div>
-    <button id="import" data-icon="upload" class="quiet"></button><input id="file" type="file" accept=".json" hidden>
-    <button id="export" data-icon="download" class="quiet"></button>
-  </header>
-  <div id="notice" role="alert" hidden></div>
-  <main>
-    <section class="tools">
-      <div class="group">
-        <label><span data-text="scenario"></span><select id="preset"></select></label>
-        <label><span data-text="mode"></span><select id="mode"></select></label>
-        <button id="compare" data-icon="compare"></button>
-      </div>
-      <div class="group">
-        <span id="status"></span>
-        <button id="run"></button>
-        <button id="inject" data-icon="bolt" class="primary"></button>
-      </div>
-    </section>
-    <div id="comparison" hidden></div>
-    <div class="work">
-      <section class="stage">
-        <div class="legend"><span id="counts"></span><div class="spacer"></div><span class="dots data">DATA</span><span class="dots ack">ACK</span><span class="dots fault" data-text="fault"></span><button class="quiet" id="info" data-icon="info"></button></div>
-        <div id="graph"></div>
-        <div class="transport">
-          <button id="play" class="quiet"></button><output id="elapsed"></output>
-          <div class="rail"><div id="markers"></div><input id="seek" type="range" min="0" step="1" value="0"></div>
-          <span id="duration"></span><button id="follow"></button>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Network Systems Lab</title>
+    <link rel="stylesheet" href="app.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <header>
+      <svg class="mark" viewBox="0 0 36 32" aria-hidden="true">
+        <path d="M5 16h6L22 5h9M11 16l11 11h9" stroke="currentColor" fill="none" stroke-width="3" />
+        <circle cx="5" cy="16" r="5" />
+        <circle cx="30" cy="5" r="5" />
+        <circle cx="30" cy="27" r="5" />
+      </svg>
+      <h1>Network Systems Lab</h1>
+      <span class="host">TCP &nbsp;127.0.0.1 <span id="controller"></span></span>
+      <div class="spacer"></div>
+      <button id="import" data-icon="upload" class="quiet"></button
+      ><input id="file" type="file" accept=".json" hidden />
+      <button id="export" data-icon="download" class="quiet"></button>
+    </header>
+    <div id="notice" role="alert" hidden></div>
+    <main>
+      <section class="tools">
+        <div class="group">
+          <label
+            ><span data-text="scenario"></span
+            ><select id="preset"></select
+          ></label>
+          <label
+            ><span data-text="mode"></span
+            ><select id="mode"></select
+          ></label>
+          <button id="compare" data-icon="compare"></button>
+        </div>
+        <div class="group">
+          <span id="status"></span>
+          <button id="run"></button>
+          <button id="inject" data-icon="bolt" class="primary"></button>
         </div>
       </section>
-      <aside>
-        <div id="totals"></div>
-        <section id="chart"></section>
-        <section class="schedule"><h2 data-text="schedule"></h2><div id="schedule"></div></section>
-      </aside>
-    </div>
-    <section class="trace">
-      <div class="bar">
-        <nav><button id="events" data-icon="list"></button><button id="processes" data-icon="cpu"></button><button id="faults" data-icon="bolt"></button></nav>
-        <div class="spacer"></div><select id="filter"></select><button id="logDownload" data-icon="download" class="quiet"></button>
+      <div id="comparison" hidden></div>
+      <div class="work">
+        <section class="stage">
+          <div class="legend">
+            <span id="counts"></span>
+            <div class="spacer"></div>
+            <span class="dots data">DATA</span><span class="dots ack">ACK</span
+            ><span class="dots fault" data-text="fault"></span
+            ><button class="quiet" id="info" data-icon="info"></button>
+          </div>
+          <div id="graph"></div>
+          <div class="transport">
+            <button id="play" class="quiet"></button><output id="elapsed"></output>
+            <div class="rail">
+              <div id="markers"></div>
+              <input id="seek" type="range" min="0" step="1" value="0" />
+            </div>
+            <span id="duration"></span><button id="follow"></button>
+          </div>
+        </section>
+        <aside>
+          <div id="totals"></div>
+          <section id="chart"></section>
+          <section class="schedule">
+            <h2 data-text="schedule"></h2>
+            <div id="schedule"></div>
+          </section>
+        </aside>
       </div>
-      <div class="scroll"><table><thead id="columns"></thead><tbody id="rows"></tbody></table></div>
-    </section>
-  </main>
-  <dialog id="dialog"><div class="bar"><h2 id="title"></h2><button id="close" class="quiet" data-icon="x"></button></div><div id="body"></div></dialog>
-</body>
+      <section class="trace">
+        <div class="bar">
+          <nav>
+            <button id="events" data-icon="list"></button
+            ><button id="processes" data-icon="cpu"></button
+            ><button id="faults" data-icon="bolt"></button>
+          </nav>
+          <div class="spacer"></div>
+          <select id="filter"></select
+          ><button id="logDownload" data-icon="download" class="quiet"></button>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead id="columns"></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <dialog id="dialog">
+      <div class="bar">
+        <h2 id="title"></h2>
+        <button id="close" class="quiet" data-icon="x"></button>
+      </div>
+      <div id="body"></div>
+    </dialog>
+  </body>
 </html>
