@@ -189,9 +189,9 @@ class Lab:
 
     def start(self, scenario, mode):
         require(not self.task or self.task.done(), 'Stop the current experiment first')
-        self.comparing = mode == 'compare'
-        modes = MODES if self.comparing else (mode,)
+        modes = MODES if mode == 'compare' else (mode,)
         self.runs = [Run(scenario, m) for m in modes]
+        self.comparing = mode == 'compare'
         self.task = asyncio.create_task(self.sequence())
 
     async def sequence(self):

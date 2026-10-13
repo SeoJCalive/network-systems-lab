@@ -178,6 +178,7 @@ async function poll() {
       const r = runs.find((x) => x.summary.key === batch.summary.key);
       if (!r) return batch;
       r.summary = batch.summary;
+      r.count = batch.count;
       r.events.push(...batch.events);
       if (r.scenario.faults.length !== batch.scenario.faults.length) {
         r.scenario = batch.scenario;
@@ -189,7 +190,9 @@ async function poll() {
     if (followRun && run !== current()) select(current());
     lastPoll = performance.now();
     renderControls();
-    delay = runs.some((r, i) => r.events.length < state.runs[i].count) ? 0 : busy ? 90 : 600;
+    const catchingUp = runs.some((r) => r.events.length < r.count);
+    $('logDownload').disabled = catchingUp;
+    delay = catchingUp ? 0 : busy ? 90 : 600;
   } catch (e) {
     error(L.offline);
     console.error(e);
@@ -477,8 +480,9 @@ function tick(now) {
     run.frame?.t === t &&
     lastRow !== null &&
     !playing &&
-    run.frame.index === run.events.length &&
-    $('play').title === L.play
+    $('play').title === L.play &&
+    (run.events[run.frame.index]?.t ?? Infinity) > t &&
+    $('follow').disabled === (cursor === null && run === current())
   )
     return;
   const f = snapshot(run, t);

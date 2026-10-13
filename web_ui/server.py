@@ -18,7 +18,7 @@ STATIC = Path(__file__).parent / 'static'
 class API:
     def __init__(self):
         self.lab = Lab()
-        self.presets = {p.stem: load(p) for p in PRESETS.glob('*.json')}
+        self.presets = {name: load(PRESETS / f'{name}.json') for name in ('dual', 'line', 'ring', 'mesh')}
 
     async def request(self, path, query, body):
         lab = self.lab
