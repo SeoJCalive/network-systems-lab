@@ -213,7 +213,9 @@ function comparisonMaps(api, data, batch) {
               const n = view.nodes.get(f.source);
               return `${fid} · ${n.status==='running' ? pathText(n.tables[fid]?.path || []) : states[n.status]}`;
             });
-            section.querySelector('.paths').innerHTML = `<b>${paths.join('<br>')}</b>${aligned ? `<span>경로 변경　${r.affected.length ? change(r,'route') : '영향 없음'}</span>` : ''}`;
+            const changed = r.changes.some(e => e.t >= 0 && e.received <= view.at);
+            const route = !r.affected?.length ? '영향 없음' : !changed && r.route != null && !r.overlap ? '아직 변경 전' : change(r,'route');
+            section.querySelector('.paths').innerHTML = `<b>${paths.join('<br>')}</b>${aligned ? `<span>경로 변경　${route}</span>` : ''}`;
             section.querySelector('[data-open]').dataset.at = view.at;
           });
           root.setAttribute('aria-busy',false);
@@ -346,7 +348,6 @@ export function review(api, open, copy, scope) {
     } catch (err) { error(err); }
   };
   content.onchange = ({ target }) => {
-    $('confirmation').hidden = true;
     $('confirmation').hidden = true;
     if (['anchor','compareFlow','full'].includes(target.id)) {
       const flow = $('compareFlow')?.value || '';

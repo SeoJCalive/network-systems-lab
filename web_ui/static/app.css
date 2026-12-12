@@ -115,7 +115,7 @@ td,th { padding:5px; border-block:var(--rule); }
 #packet { font-weight:600; }
 #packet button { margin-left:16px; }
 #route { white-space:pre-line; }
-main:not(.editing):not(.observing) .sender :is(#delivery,label:not(#scopeBar)),main:has(#return:not([hidden])) .sender :is(#delivery,#batch,#repeat) { display:none; }
+.observing:has(#send[hidden]) .sender :is(#delivery,#batch,#repeat) { display:none; }
 #plans { max-height:170px; overflow:auto; margin-top:12px; }
 #plans div,.trials>div { display:flex; flex-wrap:wrap; align-items:baseline; gap:10px; padding-block:6px; border-top:var(--rule); }
 #plans button { margin-left:auto; min-height:28px; padding-block:0; }
@@ -246,6 +246,8 @@ summary { cursor: pointer; }
   .observing .surface { height:clamp(470px,62dvh,850px); }
   .observing .graph { inset:50px 2% 60px; }
   .observing.docked .tools { right:396px; }
+  .docked .fault { font-size:12px; gap:3px; }
+  .docked .fault button { padding-inline:5px; }
   #incidents>div:not([data-kind=partition]) { display:none; }
   #incidents { position:absolute; right:0; bottom:0; background:white; }
   .surface:has(.dense) #incidents>div { display:flex; }
@@ -272,6 +274,7 @@ summary { cursor: pointer; }
   .via:not(.terminal,.stopped) .pick strong:empty::before,.pick[aria-pressed=true] strong:empty::before { width:7px; height:7px; }
   .graph line.emphasis,.graph line.incident { stroke-width:2.5; }
   .graph .fault { display:none; }
+  .graph .node .pick::before { position:absolute; content:''; inset:-7px; }
   .link .pick { font-size:11px; padding:0 2px; min-height:22px; }
   .graph:has(.node:nth-last-child(6)) .link .pick:not([aria-pressed=true],:focus-visible) { width:18px; opacity:0; }
   .dense .node .pick { width:18px; height:18px; }
@@ -290,6 +293,37 @@ summary { cursor: pointer; }
   #plot { margin-left:66px; }
   #plot b { font-size:10px; }
   #latency b { top:-22px; }
+}
+@media(max-width:900px) {
+  body:has(main.observing:not([hidden])) .navigation { position:absolute; right:var(--pad); top:63px; z-index:2; }
+  body:has(main.observing:not([hidden])) header { flex-wrap:nowrap; gap:4px; }
+  body:has(main.observing:not([hidden])) nav { min-width:0; }
+  body:has(main.observing:not([hidden])) #networkName { text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
+  body:has(main.observing:not([hidden])) .launch { flex:none; }
+  body:has(main.trial:not([hidden])) .launch { flex:1; }
+  body:has(main.observing:not([hidden])) #status { font-size:12px; }
+  body:has(main[hidden]) header { min-height:0; }
+  body:has(#comparison:not([hidden])):has(#review:not([hidden])) header { display:none; }
+  .surface .dense .node small { font-size:10px; top:calc(100% + 2px); bottom:auto; }
+  .surface .dense .upper.node small { top:auto; bottom:calc(100% + 2px); }
+  .observing .tools { padding-right:112px; gap:4px; }
+  .observing .tools button,.observing .tools select { font-size:12px; padding-inline:5px; }
+  .observing #find { width:88px; }
+  .observing #near { font-size:0; }
+  .observing #near::after { content:'주변만'; font-size:12px; }
+  .observing .canvas { height:clamp(230px,32dvh,380px); }
+  .observing.tracing .canvas { height:clamp(290px,39dvh,430px); }
+  #networkName { font-size:14px; }
+  #counts { margin-left:0; }
+  #startHere #bottleneck { margin-left:0; }
+  #intro { display:none; }
+  .files { flex-basis:100%; justify-content:space-between; }
+  #logPanel #plot { margin-left:78px; }
+  .observing .sender { justify-content:space-between; width:100%; }
+  .observing #configure { padding-inline:5px; }
+  .observing #pair { font-size:13px; }
+  .graph .link .pick[aria-pressed=true] { width:auto; }
+  .graph .link .pick[aria-pressed=true] small { display:none; }
 }
 #manage { padding-block:8px; }
 #manage summary { width:fit-content; margin-left:auto; }
@@ -337,10 +371,11 @@ summary { cursor: pointer; }
   .maps section { padding:6px var(--pad); }
   .maps section + section { border:0; border-top:1px solid; }
   .maps h2,#anchor { font-size:15px; }
-  .mini { height:143px; margin-block:0; }
-  .mini .node .pick { width:21px; height:21px; }
-  .mini .terminal .pick { height:17px; }
-  .mini .node small { font-size:11px; }
+  .mini { height:154px; margin-block:0; }
+  #content .mini .node .pick { width:21px; height:21px; min-height:0; padding:0; }
+  #content .mini .terminal .pick { height:17px; }
+  .mini .node small { font-size:11px; top:calc(100% + 3px); }
+  .mini .upper.node small { bottom:calc(100% + 2px); top:auto; }
   .mini .graph { inset:0 2%; }
   .paths,.paths b,.paths span,.maps .row { font-size:12px; min-height:0; padding-block:2px; }
   .delta { font-size:14px; padding-block:7px; }
@@ -348,6 +383,7 @@ summary { cursor: pointer; }
   #content .chart { margin:28px 12px; }
   #content .chart span { right:auto; top:-24px; }
 }
+.trial [data-packet] { pointer-events:none; text-decoration:none; border:0; }
 #history { padding:0; }
 #seek,#summaryLine,#journey,#logPanel { padding:16px var(--pad); border-bottom:var(--rule); }
 #history #seek { gap:25px; justify-content:start; }
@@ -377,7 +413,7 @@ summary { cursor: pointer; }
 #steps i { width:30px; height:30px; line-height:28px; font-style:normal; border-radius:50%; border:1px solid; background:white; position:relative; }
 #steps button[aria-current=true] { background:#eee; box-shadow:inset 0 0 0 1px; font-weight:bold; }
 #steps b { font-size:16px; }
-#steps small { position:absolute; left:0; transform:translateX(-50%); top:0; }
+#steps small { position:absolute; left:0; transform:translateX(-50%); top:32px; background:white; padding:0 4px; }
 #steps span { display:none; }
 @media(max-width:900px) {
   #logPanel { display:block; }

@@ -47,7 +47,7 @@ export function topology(root, s, clear) {
     neighborhood = null;
     for (const item of items) {
       item.box.hidden = false;
-      if (item.line) item.line.style.display = item.hit.style.display = '';
+      if (item.line) item.line.style.display = item.hit.style.display = item.arrow.style.display = '';
     }
     const xs = s.nodes.map(n => n.x), ys = s.nodes.map(n => n.y);
     const bounds = (values, size, padding) => {
@@ -76,7 +76,7 @@ export function topology(root, s, clear) {
     neighborhood = id;
     for (const item of items) {
       item.box.hidden = !item.id.split(':').every(n => names.has(n));
-      if (item.line) item.line.style.display = item.hit.style.display = item.box.hidden ? 'none' : '';
+      if (item.line) item.line.style.display = item.hit.style.display = item.arrow.style.display = item.box.hidden ? 'none' : '';
     }
     position();
   }
@@ -198,7 +198,7 @@ export function topology(root, s, clear) {
         line.classList.toggle('offline', !!down);
         line.classList.toggle('emphasis', route.has(id));
         line.classList.toggle('incident', !!f);
-        arrow.style.display = route.has(id) && !box.hidden ? '' : 'none';
+        arrow.setAttribute('visibility',route.has(id) ? 'visible' : 'hidden');
         arrow.setAttribute('d', route.get(id) === link.b ? 'M5 -5L-2 0L5 5' : 'M-5 -5L2 0L-5 5');
         text.textContent = `${link.ms} ms${link.capacity ? ' · '+link.capacity+'/초' : ''}`;
         info.textContent = frame ? (open ? 'TCP 연결됨' : 'TCP 미연결') : '';

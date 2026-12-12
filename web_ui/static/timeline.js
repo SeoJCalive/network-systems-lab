@@ -79,7 +79,7 @@ export function journey(trace, index) {
   $('previousHop').disabled = index <= 0;
   $('nextHop').disabled = index >= steps.length-1;
   $('retriesNote').textContent = `재전송 ${hops.filter(e => e.kind === 'retry').length}회`;
-  const at = (e,i) => e.kind === 'send' ? '출발' : e.kind === 'duplicate' ? '중복' : e.node === delivery?.node ? '도착' : '수신';
+  const at = e => e.kind === 'send' ? '출발' : e.kind === 'duplicate' ? '중복' : e.node === delivery?.node ? '도착' : '수신';
   const html = steps.map((e,i) => `<button data-hop="${i}" aria-current="${index===i}"><i>${i}</i><b>${e.node}</b><span>${at(e,i)}</span>${seconds(stamp(e))}초${i && steps[i-1].node === e.peer && stamp(e)>=stamp(steps[i-1]) ? `<small>${stamp(e)-stamp(steps[i-1])} ms</small>` : ''}</button>`).join('');
   const list = $('steps');
   if (list.innerHTML !== html) {
@@ -92,7 +92,8 @@ export function journey(trace, index) {
   }
   $('hopNote').hidden = !current;
   if (!current) return;
-  const pick = document.querySelector('#graph .node .pick[aria-pressed=true]').parentElement;
+  const pick = document.querySelector('#graph .node .pick[aria-pressed=true]')?.parentElement;
+  if (!pick) return;
   const note = $('hopNote');
   note.style.left = `clamp(130px,${pick.offsetLeft + $('graph').offsetLeft}px,100% - 130px)`;
   note.style.top = `${pick.offsetTop+$('graph').offsetTop + (pick.offsetTop<115 ? 67 : -130)}px`;
