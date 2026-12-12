@@ -19,31 +19,41 @@ def command(lab):
     try:
         if lab.comparing:
             raise ValueError('Comparison is read-only')
+        run = lab.runs[0]
+        if line == 'send':
+            run.send_packets()
+            return
+        if line.startswith('clear '):
+            run.clear(line.split(maxsplit=1)[1])
+            return
         if line.startswith('{'):
             fault = json.loads(line)
         else:
             kind, target, *values = line.split()
-            fault = dict(type=kind, target=target, duration=int(values[0]) if values else 5000)
-        lab.runs[0].inject(fault)
+            fault = dict(type=kind, target=target)
+            if values:
+                fault['duration'] = int(values[0])
+        run.inject(fault)
     except ValueError as exc:
         print(exc)
 
 
 async def viewer(args):
     lab = Lab()
-    lab.start(load(args.scenario), 'compare' if args.compare else args.mode)
+    default = 'compare.json' if args.compare else 'triangle.json'
+    lab.start(load(args.scenario or PRESETS / default), 'compare' if args.compare else args.mode)
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, lambda: asyncio.create_task(lab.close()))
     if sys.stdin.isatty():
-        print('pause R1 5000 | down R1 | cut R1:R2 | JSON fault | quit')
+        print('send | pause A 5000 | down A | cut A:T | clear A:T | JSON fault | quit')
         loop.add_reader(sys.stdin, command, lab)
     try:
         for run in lab.runs:
             index = 0
             while True:
                 for e in run.events[index:]:
-                    if e['kind'] not in ('flight', 'tx', 'reachable', 'classify'):
+                    if e['kind'] not in ('flight', 'tx', 'reachable'):
                         details = ' '.join(f'{k}={v}' for k, v in e.items() if k not in ('t', 'node', 'kind'))
                         print(f"{run.mode:5} {e['t']/1000:7.3f} {e['node']:10} {e['kind']:12} {details}", flush=True)
                 index = len(run.events)
@@ -63,10 +73,10 @@ async def viewer(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('scenario', nargs='?', type=Path, default=PRESETS / 'dual.json')
+    parser.add_argument('scenario', nargs='?', type=Path)
     parser.add_argument('--output', type=Path, help='New file for the JSON trace')
     group = parser.add_mutually_exclusive_group()
-    group.add_argument('--mode', choices=MODES, default='fixed')
+    group.add_argument('--mode', choices=MODES, default='dv')
     group.add_argument('--compare', action='store_true')
     try:
         sys.exit(asyncio.run(viewer(parser.parse_args())))

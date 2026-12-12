@@ -20,6 +20,7 @@ class Node:
         self.name, self.control = name, control
         self.s = config['scenario']
         self.token = config['token']
+        self.key = config['key']
         self.ports = config['ports']
         self.profiles = config['profiles']
         self.streams = {}
@@ -162,9 +163,6 @@ class Node:
             self.emit('deliver', id=seq, path=msg['path'],
                       ms=round((time.monotonic() - msg['sent']) * 1000))
         else:
-            if self.name == 'Agent':
-                msg['event'] = 'CPU_SPIKE' if msg['cpu'] >= 90 else 'SAMPLE'
-                self.emit('classify', id=seq, event=msg['event'])
             self.task(self.forward(msg))
 
     async def forward(self, msg):
@@ -192,22 +190,10 @@ class Node:
         finally:
             del self.pending[seq]
 
-    async def generate(self, start):
-        # Sequence numbers are wall-clock slots: do not replay missed sends after a restart.
-        step = self.s['interval'] / 1000
-        seq = 0
-        while True:
-            now = time.monotonic()
-            seq = max(seq, int((now - start) / step))
-            await asyncio.sleep(max(0, start + seq * step - now))
-            now = time.monotonic()
-            if now >= start + self.s['duration'] / 1000:
-                return
-            seq = max(seq, int((now - start) / step)) + 1
-            self.seen.add(seq)
-            self.emit('send', id=seq)
-            self.task(self.forward(dict(kind='DATA', id=seq, sent=now, cpu=seq * 17 % 101,
-                                        path=[self.name])))
+    def originate(self, seq):
+        self.seen.add(seq)
+        self.emit('send', id=seq)
+        self.task(self.forward(dict(kind='DATA', id=seq, sent=time.monotonic(), path=[self.name])))
 
     async def run(self, listener, commands):
         async with await asyncio.start_server(self.connection, sock=listener):
@@ -218,14 +204,17 @@ class Node:
                     self.task(self.dial(peer))
             while raw := await commands.readline():
                 cmd = json.loads(raw)
-                if 'start' in cmd and self.name == self.s['source']:
-                    self.task(self.generate(cmd['start']))
+                if cmd.get('key') != self.key:
+                    continue
+                if 'packet' in cmd and self.name == self.s['source']:
+                    self.originate(cmd['packet'])
                 if 'profiles' in cmd:
                     self.profiles = cmd['profiles']
                     for peer in list(self.streams):
                         if self.profiles[peer]['cut']:
                             self.disconnect(peer)
                     self.refresh()
+                    self.emit('configured', revision=cmd['revision'])
 
 
 async def main(name, listener, control):

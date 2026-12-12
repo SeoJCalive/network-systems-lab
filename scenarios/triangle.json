@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "seed": 42,
+  "duration": null,
+  "interval": 500,
+  "timeout": 300,
+  "source": "S",
+  "sink": "T",
+  "nodes": [
+    {"id": "S", "x": 190, "y": 270},
+    {"id": "A", "x": 480, "y": 85},
+    {"id": "T", "x": 770, "y": 270}
+  ],
+  "links": [
+    {"a": "S", "b": "A", "ms": 20},
+    {"a": "A", "b": "T", "ms": 20},
+    {"a": "S", "b": "T", "ms": 90}
+  ],
+  "faults": []
+}

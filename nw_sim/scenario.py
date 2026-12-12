@@ -34,14 +34,15 @@ def validate(s):
     fields(s, 'version seed duration interval timeout source sink nodes links faults')
     number(s, 'version', 1, 1)
     number(s, 'seed', 0, 2**31 - 1)
-    number(s, 'duration', 1000, 120000)
+    if s['duration'] is not None:
+        number(s, 'duration', 1000, 120000)
     number(s, 'interval', 100, 10000)
     number(s, 'timeout', 50, 20000)
     nodes, edges = set(), set()
     for n in group(s, 'nodes', 2, 20):
         fields(n, 'id x y')
         name = n['id']
-        require(isinstance(name, str) and re.fullmatch('[a-zA-Z][a-zA-Z0-9_-]{0,9}', name)
+        require(isinstance(name, str) and re.fullmatch('[a-zA-Z가-힣][a-zA-Z가-힣0-9_-]{0,9}', name)
                 and name not in nodes, 'Invalid or duplicate node id')
         nodes.add(name)
         number(n, 'x', 60, 900)
@@ -60,30 +61,39 @@ def validate(s):
         edges.add(key)
         number(link, 'ms', 1, 1000)
     for f in group(s, 'faults', 0, 100):
-        require(isinstance(f, dict), 'Expected fault object')
-        kind = f.get('type')
-        keys = 'type at duration target'
-        if kind in ('loss', 'latency', 'congestion'):
-            keys += ' value'
-        if kind == 'loss' and 'ackOnly' in f:
-            keys += ' ackOnly'
-            require(type(f['ackOnly']) is bool, 'ackOnly: expected boolean')
-        fields(f, keys)
-        number(f, 'at', 0, s['duration'] - 1)
-        number(f, 'duration', 1, s['duration'] - f['at'])
-        if 'value' in f:
-            number(f, 'value', 1, 100 if kind == 'loss' else 2000)
-        t = f['target']
-        if kind == 'partition':
-            group(f, 'target', 1, len(nodes) - 1)
-            require(all(isinstance(n, str) and n in nodes for n in t) and len(set(t)) == len(t),
-                    'Expected a subset of distinct nodes')
-        elif kind in ('pause', 'down'):
-            require(isinstance(t, str) and t in nodes, 'Unknown process')
-        else:
-            require(kind in ('cut', 'loss', 'latency', 'congestion'), 'Unknown fault type')
-            require(isinstance(t, str) and t in edges, 'Expected sorted link id (A:B)')
+        validate_fault(s, f, timed=True)
     return s
+
+
+def validate_fault(s, f, *, timed=False):
+    require(isinstance(f, dict), 'Expected fault object')
+    kind = f.get('type')
+    keys = 'type target'
+    if timed:
+        keys += ' at duration'
+    if kind in ('loss', 'latency', 'congestion'):
+        keys += ' value'
+    if kind == 'loss' and 'ackOnly' in f:
+        keys += ' ackOnly'
+        require(type(f['ackOnly']) is bool, 'ackOnly: expected boolean')
+    fields(f, keys)
+    if timed:
+        end = s['duration'] if s['duration'] is not None else 2**31 - 1
+        number(f, 'at', 0, end - 1)
+        number(f, 'duration', 1, end - f['at'])
+    if 'value' in f:
+        number(f, 'value', 1, 100 if kind == 'loss' else 2000)
+    t = f['target']
+    nodes = {n['id'] for n in s['nodes']}
+    if kind == 'partition':
+        group(f, 'target', 1, len(nodes) - 1)
+        require(all(isinstance(n, str) and n in nodes for n in t) and len(set(t)) == len(t),
+                'Expected a subset of distinct nodes')
+    elif kind in ('pause', 'down'):
+        require(isinstance(t, str) and t in nodes, 'Unknown process')
+    else:
+        require(kind in ('cut', 'loss', 'latency', 'congestion'), 'Unknown fault type')
+        require(any(t == edge(l['a'], l['b']) for l in s['links']), 'Expected sorted link id (A:B)')
 
 
 def load(path):
