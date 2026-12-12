@@ -10,6 +10,7 @@ from nw_sim.history import DEFAULT_DB
 from nw_sim.lab import Lab
 from nw_sim.scenario import MODES, PRESETS, examples, load
 from nw_sim.faults import FAULTS
+from nw_sim.reliability import SCHEMES
 
 
 def command(lab):
@@ -59,9 +60,16 @@ async def viewer(args):
         for key in keys:
             print(json.dumps(lab.history.get(key)[1]))
         return 0
-    default = 'compare.json' if args.compare else 'triangle.json'
+    default = 'compare.json' if args.compare or args.compare_reliability else 'triangle.json'
     scenario = catalog[args.example]['scenario'] if args.example else load(args.scenario or PRESETS / default)
+    if args.reliability:
+        scenario['reliability'] = args.reliability
+    if args.retries is not None:
+        scenario['retries'] = args.retries
     mode = 'compare' if args.compare else args.mode or scenario.get('routing', 'dv')
+    if args.compare_reliability:
+        scenario['routing'] = mode
+        mode = 'reliability'
     lab.start(scenario, mode, args.repetitions)
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
@@ -117,6 +125,9 @@ if __name__ == '__main__':
     group.add_argument('--reopen', nargs='+', type=Path, help='Import JSON files in order without workers')
     group.add_argument('--mode', choices=MODES)
     group.add_argument('--compare', action='store_true')
+    parser.add_argument('--reliability', choices=SCHEMES)
+    parser.add_argument('--retries', type=int)
+    parser.add_argument('--compare-reliability', action='store_true')
     try:
         sys.exit(asyncio.run(viewer(parser.parse_args())))
     except (OSError, ValueError) as error:

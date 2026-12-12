@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .faults import FAULTS
 from .routing import ROUTERS
+from .reliability import SCHEMES, MAX_RETRIES
 
 PRESETS = Path(__file__).resolve().parents[1] / 'scenarios'
 MODES = tuple(ROUTERS)
@@ -58,14 +59,27 @@ def check_pattern(p, end):
             number(p, 'until', p['at'] + 1, end)
 
 
+def check_scheme(obj):
+    value = obj.get('reliability', 'hop')
+    require(isinstance(value, str) and value in SCHEMES, '신뢰성 방식을 확인하세요.')
+
+
+def check_flow(flow):
+    fields(flow, 'id source destination pattern' + (' reliability' if isinstance(flow, dict) and 'reliability' in flow else ''))
+    check_scheme(flow)
+
+
 def validate(s):
     require(isinstance(s, dict), '망 설정을 확인하세요.')
-    options = ('remember', 'sends', 'routing', 'flows', 'limitMiB', 'repeats')
+    options = ('remember', 'sends', 'routing', 'flows', 'limitMiB', 'repeats', 'reliability', 'retries')
+    if 'retries' in s:
+        number(s, 'retries', 0, MAX_RETRIES)
+    check_scheme(s)
     if 'limitMiB' in s:
         number(s, 'limitMiB', 1, 16384)
     if 'flows' in s:
         first = group(s, 'flows', 1, 8)[0]
-        fields(first, 'id source destination pattern')
+        check_flow(first)
         s = dict(s, source=first['source'], sink=first['destination'], interval=s.get('interval', 500))
     fields(s, 'version seed duration interval timeout source sink nodes links faults ' +
            ' '.join(k for k in options if k in s))
@@ -94,7 +108,7 @@ def validate(s):
     ids = set()
     end = s['duration'] or 2**31
     for flow in flows(s):
-        fields(flow, 'id source destination pattern')
+        check_flow(flow)
         fid = flow['id']
         require(isinstance(fid, str) and re.fullmatch('[A-Za-z][A-Za-z0-9_-]{0,15}', fid)
                 and fid not in ids, 'Invalid or duplicate flow id')

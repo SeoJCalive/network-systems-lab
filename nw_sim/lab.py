@@ -17,6 +17,7 @@ from copy import deepcopy
 from .history import DEFAULT_DB, History, totals, used_bytes
 from .scenario import MODES, PRESETS, flows, number, profiles, require, validate, validate_fault
 from .worker import send
+from .reliability import SCHEMES
 from .faults import FAULTS
 
 LOCAL = '127.0.0.1'
@@ -94,7 +95,7 @@ class Run:
             elif kind == 'settled':
                 self.waiting.discard((node, generation, seq))
             # Notifications can arrive in either order across management sockets.
-            if 'hop' in details and (kind in ('flight', 'receive', 'duplicate', 'ack') or details.get('inFlight')):
+            if 'hop' in details and (kind in ('flight', 'receive', 'duplicate', 'ack', 'relayAck') or details.get('inFlight')):
                 a, ga, b, gb, attempt = details['hop']
                 if (a, ga) not in self.retired and (b, gb) not in self.retired:
                     frame = (a, ga, b, gb, attempt, details.get('frame', 'ACK' if kind == 'ack' else 'DATA'), seq)
@@ -525,13 +526,20 @@ class Lab:
 
     def start(self, scenario, mode, repetitions=1):
         require(not self.task or self.task.done(), '실행 중인 망을 먼저 중지하세요.')
-        if mode == 'compare':
+        comparing = mode in ('compare', 'reliability')
+        if comparing:
             require(validate(scenario)['duration'] is not None, 'Comparison needs a duration')
-        modes = MODES if mode == 'compare' else (mode,)
-        number({'repetitions': repetitions}, 'repetitions', 1, 10 if mode == 'compare' else 1)
-        group = secrets.token_hex(8) if mode == 'compare' else None
-        self.runs = [Run(scenario, m, self.history, group) for m in modes * repetitions]
-        self.comparing = mode == 'compare'
+        number({'repetitions': repetitions}, 'repetitions', 1, 10 if comparing else 1)
+        group = secrets.token_hex(8) if comparing else None
+        if mode == 'reliability':
+            s = deepcopy(scenario)
+            for f in s.get('flows', []):
+                f.pop('reliability', None)
+            cases = [(dict(s, reliability=k), s.get('routing', 'dv')) for k in SCHEMES]
+        else:
+            cases = [(scenario, m) for m in (MODES if comparing else (mode,))]
+        self.runs = [Run(s, m, self.history, group) for s, m in cases * repetitions]
+        self.comparing = comparing
         self.task = asyncio.create_task(self.sequence())
 
     async def sequence(self):

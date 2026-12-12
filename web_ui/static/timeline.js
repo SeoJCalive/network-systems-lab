@@ -5,7 +5,7 @@ const labels = {
   drain: '신규 전송 중단', drained: '전송 대기 종료', skipped: '출발 노드 중지 · 전송 건너뜀',
   release: '해제 요청', repeat: '반복 시작', repeatStop: '반복 중단',
   ready: '기동', exit: '종료', pause: '일시 정지', resume: '재개', open: 'TCP 연결', close: 'TCP 끊김',
-  unreachable: '도달 불가', send: '전송', receive: '수신', duplicate: '중복 억제', ack: 'ACK 수신',
+  unreachable: '도달 불가', send: '전송', receive: '수신', duplicate: '중복 억제', ack: 'ACK 수신', relayAck: 'ACK 중계',
   timeout: 'ACK 시간 초과', exhausted: '재전송 소진', redelivery: '다시 도착', error: '실행 오류',
   plan: '예약', fault: '적용 중', applied: '적용됨', restore: '해제', missed: '놓침',
 };
@@ -18,7 +18,7 @@ function row(e, trace) {
     where = targetText(e.fault.target);
     text = `${faultText(e.fault)} · ${text}`;
   } else if (e.peer) {
-    const inbound = ['receive', 'duplicate', 'ack'].includes(e.kind);
+    const inbound = ['receive', 'duplicate', 'ack', 'relayAck'].includes(e.kind);
     where = inbound ? `${e.peer} → ${e.node}` : `${e.node} → ${e.peer}`;
   }
   if (e.kind === 'drained' && e.remaining.length) text = `대기 시간 초과 · 미완료 ${e.remaining.length}건`;

@@ -17,6 +17,7 @@ from nw_sim.scenario import PRESETS, MODES, examples, load, require, validate
 from nw_sim.faults import FAULTS
 from nw_sim.routing import ROUTERS
 from nw_sim.metrics import METRICS
+from nw_sim.reliability import SCHEMES, MAX_RETRIES
 
 STATIC = Path(__file__).parent / 'static'
 
@@ -81,6 +82,7 @@ class API:
             return {'ok': True}
         if path == '/api/catalog':
             return dict(modes={k: dict(label=m.label, columns=m.columns, reason=m.reason) for k, m in ROUTERS.items()},
+                        reliability={k: r.label for k, r in SCHEMES.items()}, maxRetries=MAX_RETRIES,
                         faults={k: rule.public() for k, rule in FAULTS.items()},
                         metrics={k: dict(label=m.label, unit=m.unit) for k, m in METRICS.items()},
                         examples={k: dict(name=d['name'], description=d['description']) for k, d in self.catalog.items()})

@@ -21,7 +21,7 @@ DEFAULT_DB = Path.home() / '.local/share/network-systems-lab/history.sqlite3'
 HIDDEN = {'table', 'queue', 'pending', 'settled', 'control', 'flight', 'tx', 'reachable', 'dispatch', 'classify'}
 HIDDEN.update({'slot', 'signal', 'restoring', 'served'})
 COUNTERS = tuple(k for k, m in METRICS.items() if m.event)
-EVENTS = HIDDEN | BY_EVENT.keys() | {'effect', 'ready', 'exit', 'pause', 'resume', 'open', 'close', 'unreachable',
+EVENTS = HIDDEN | BY_EVENT.keys() | {'relayAck', 'effect', 'ready', 'exit', 'pause', 'resume', 'open', 'close', 'unreachable',
     'receive', 'error', 'timeout', 'plan', 'fault', 'applied', 'restore', 'missed', 'drain', 'release', 'repeat', 'repeatStop'}
 
 
@@ -388,7 +388,8 @@ class History:
         for created, scenario, summary, group, size in rows:
             s = json.loads(scenario)
             yield dict(json.loads(summary), size=size, created=created, batch=group, source=s['source'], sink=s['sink'],
-                       nodes=len(s['nodes']), links=len(s['links']), flowCount=len(flows(s)))
+                       nodes=len(s['nodes']), links=len(s['links']), flowCount=len(flows(s)),
+                       reliability=s.get('reliability', 'hop'), retries=s.get('retries', 3))
 
     def get(self, key):
         row = self.db.execute('SELECT scenario,summary FROM runs WHERE key=?', (key,)).fetchone()

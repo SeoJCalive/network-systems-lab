@@ -6,6 +6,7 @@ from .faults import FAULTS
 from .metrics import METRICS
 from .scenario import flows, require, validate
 from .history import totals
+from .reliability import signature
 
 
 def conditions(history, key, start=0, end=None):
@@ -259,7 +260,7 @@ def measure(history, key, anchor, entries, flow=None, full=False):
         intervals = [e for e in intervals if e['flow'] == selected]
         changes = [e for e in changes if e['flow'] == selected]
         reasons = result['misses']
-    return dict(result, scenario=s, manual=actions, manualSends=manual, intervals=intervals, misses=reasons,
+    return dict(result, scenario=s, policy=signature(s), manual=actions, manualSends=manual, intervals=intervals, misses=reasons,
                 zero=zero, domain=[low-zero, high-zero], series=history.points(key, low, high, zero, selected),
                 changes=changes, byFlow=by_flow)
 
@@ -274,16 +275,19 @@ def compare(history, keys, index=0, flow=None, full=False):
     common_ids = [f['id'] for f in flows(runs[0]['scenario'])
                   if all(f['id'] in {item['id'] for item in flows(r['scenario'])} for r in runs)]
     require(not flow or flow in common_ids, 'Unknown flow')
-    by_flow = {fid: spread([dict(r['byFlow'].get(fid, r), mode=r['mode'], status=r['status']) for r in runs])
+    axis = 'reliability' if len({r['policy']['reliability'] for r in runs}) > 1 else 'routing'
+    for r in runs:
+        r['variant'] = r['policy']['reliability'] if axis == 'reliability' else r['mode']
+    by_flow = {fid: spread([dict(r['byFlow'].get(fid, r), variant=r['variant'], status=r['status']) for r in runs])
                for fid in common_ids} if any(r['byFlow'] for r in runs) else {}
     return dict(runs=runs, faults=[anchors[0][1][sig]['fault'] for sig in common], spread=spread(runs),
-                flowSpread=by_flow, flow=flow)
+                flowSpread=by_flow, flow=flow, axis=axis)
 
 
 def spread(runs):
     result = {}
-    for mode in dict.fromkeys(r['mode'] for r in runs):
-        series = [r for r in runs if r['mode'] == mode and r['status'] == 'finished']
+    for mode in dict.fromkeys(r['variant'] for r in runs):
+        series = [r for r in runs if r['variant'] == mode and r['status'] == 'finished']
         metrics = {}
         for name, rule in METRICS.items():
             values = [r[name] for r in series if r.get(name) is not None]

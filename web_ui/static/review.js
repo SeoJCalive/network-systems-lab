@@ -44,7 +44,7 @@ const size = (bytes) => bytes == null ? '기록 없음' : bytes < 1048576 ? `${M
 
 function record(r) {
   return `<div class="record"><input type="checkbox" aria-label="${when(r)} 비교 선택" value="${r.key}">
-    <div><b>${r.flowCount > 1 ? '흐름 '+r.flowCount : r.source+' → '+r.sink} · ${modes[r.mode]}</b><small>${when(r)}</small>${r.recordingError != null ? `기록 중단 ${seconds(r.recordingError)}초` : ''}</div>
+    <div><b>${r.flowCount > 1 ? '흐름 '+r.flowCount : r.source+' → '+r.sink} · ${modes[r.mode]} · ${catalog.reliability[r.reliability]}</b><small>${when(r)}</small>${r.recordingError != null ? `기록 중단 ${seconds(r.recordingError)}초` : ''}</div>
     <div>노드 ${r.nodes} · 링크 ${r.links}<small>${states[r.status]} · ${seconds(r.elapsed)}초</small></div>
     <div>도착 ${r.deliver ?? '—'} / ${r.send ?? '—'}<small>평균 지연 ${ms(r.latency, '—')}</small></div>
     <div>약 ${size(r.size)}<small>${r.elapsed ? `${size(r.size * 60000 / r.elapsed)}/분 · ` : ''}재전송 ${r.retry ?? '—'} · 버림 ${r.drop ?? '—'}</small></div>
@@ -58,7 +58,9 @@ function table(rows) {
 }
 
 function differences(runs) {
-  const conditions = runs.map(({ scenario: s, manual, manualSends, intervals, timing }) => ({
+  const conditions = runs.map(({ scenario: s, policy, manual, manualSends, intervals, timing }) => ({
+    '신뢰성': [catalog.reliability[policy.reliability], ...Object.entries(policy.overrides).map(([id,k]) => `${id} ${catalog.reliability[k]}`)].join(', '),
+    '최대 재전송': `${policy.retries}회`,
     '흐름 일정': s.flows?.map(({id,source,destination,pattern:p}) => `${id} ${source} → ${destination} · ${p.type === 'manual' ? '수동' : `${seconds(p.at)}초 ${p.interval ? p.interval+' ms마다' : (p.count || 1)+'건'}${p.until ? ' · '+seconds(p.until)+'초 중단' : ''}`}`).join(', ') || `${s.source} → ${s.sink}`,
     '노드': s.nodes.map((n) => n.id).sort().join(', '),
     '링크': s.links.map((l) => `${l.a}–${l.b} ${l.ms} ms · ${l.capacity ? l.capacity+'프레임/초' : '무제한'} · ${l.slots || 4}칸${l.control ? ' (제어 포함)' : ''}`).sort().join(', '),
@@ -110,7 +112,8 @@ function pair(runs, aligned) {
       row('버림 · 큐 초과', (r) => `${r.drop} · ${r.overflow}`), row('경로 변경 · 미완료', (r) => `${r.routeChanges} · ${r.legacy ? '기록 없음' : r.unfinished}`)])}`;
 }
 
-function trials({ runs, spread, faults, flowSpread, flow }) {
+function trials({ runs, spread, faults, flowSpread, flow, axis }) {
+  const labels = axis === 'reliability' ? catalog.reliability : modes;
   const first = runs[0].scenario;
   const names = Object.keys(spread);
   const rows = Object.entries(catalog.metrics).map(([key, { label, unit }]) => [`${label} (${unit})`, ...names.map((mode) => {
@@ -123,17 +126,17 @@ function trials({ runs, spread, faults, flowSpread, flow }) {
     const value = m => m ? `${+m.median.toFixed(2)}${m.n > 1 ? ` (${m.low}–${m.high})` : ''}` : '—';
     return names.map(mode => {
       const group = groups[mode];
-      return [`${id} · ${f.source} → ${f.destination}`, modes[mode], ...['send','deliver','deliveryRate','throughput','latency','retry','overflow','routeChanges',faults.length?'recovery':'firstArrival'].map(k => value(group[k]))];
+      return [`${id} · ${f.source} → ${f.destination}`, labels[mode], ...['send','deliver','deliveryRate','throughput','latency','retry','overflow','routeChanges',faults.length?'recovery':'firstArrival'].map(k => value(group[k]))];
     });
   });
-  const summary = flowRows.length ? `<h3>흐름별 결과 · 중앙값과 범위</h3><div class="flowTable">${table([['흐름','방식','송신','도착','도착률 %','건/초','지연 ms','재전송','큐 초과','경로 변경',faults.length?'장애 후 ms':'첫 도착 ms'],...flowRows])}</div>` : '';
+  const summary = flowRows.length ? `<h3>흐름별 결과 · 중앙값과 범위</h3><div class="flowTable">${table([['흐름','방식','송신','최종 도착','도착률 %','부하 중 건/초','지연 ms','재전송','큐 초과','경로 변경',faults.length?'장애 후 ms':'첫 도착 ms'],...flowRows])}</div>` : '';
   const impact = faults.length ? `<h3>장애 직전 해당 구간을 지난 흐름</h3>${table([['방식', '경로 변경', '장애 후 전송 → 첫 도착'],
-    ...runs.map(r => [modes[r.mode], affected(r, 'route'), affected(r, 'recovery')])])}` : '';
-  return `${impact}${summary}<div class="trialLoads">${runs.map((r,i) => `<div><b>${Math.floor(i/names.length)+1}회 · ${modes[r.mode]}</b>
+    ...runs.map(r => [labels[r.variant], affected(r, 'route'), affected(r, 'recovery')])])}` : '';
+  return `${impact}${summary}<div class="trialLoads">${runs.map((r,i) => `<div><b>${Math.floor(i/names.length)+1}회 · ${labels[r.variant]}</b>
     <div class="load">${load(r)}</div><span>${rate(r)}${different ? ' · 발송량 다름' : ''}<br>${interval(r)}<br>${missing(r)}</span></div>`).join('')}</div>
-    <p>노드 ${first.nodes.length} · 링크 ${first.links.length} · 시드 ${first.seed} · ${seconds(first.duration)}초씩 · ${first.flows ? '흐름 일정' : first.sends ? '예약 전송' : `${first.interval} ms마다 전송`}</p>
-    <h3>${flow || '전체'} 결과 · 중앙값과 범위</h3>${table([['방식', ...names.map((n) => modes[n])], ...rows])}
-    <h3>회차별 기록</h3><div class="trials">${runs.map((r, i) => `<div><button data-open="${r.key}">${Math.floor(i / 3) + 1}회 · ${modes[r.mode]}</button>
+    <p>${axis === 'reliability' ? modes[runs[0].mode] : catalog.reliability[first.reliability || 'hop']} · 재전송 최대 ${first.retries ?? 3}회 · 노드 ${first.nodes.length} · 링크 ${first.links.length} · 시드 ${first.seed} · ${seconds(first.duration)}초씩 · ${first.flows ? '흐름 일정' : first.sends ? '예약 전송' : `${first.interval} ms마다 전송`}</p>
+    <h3>${flow || '전체'} 결과 · 중앙값과 범위</h3>${table([['방식', ...names.map((n) => labels[n])], ...rows])}
+    <h3>회차별 기록</h3><div class="trials">${runs.map((r, i) => `<div><button data-open="${r.key}">${Math.floor(i / 3) + 1}회 · ${labels[r.variant]}</button>
       <span>도착 ${r.deliver} / ${r.send}　${ms(r.latency, '—')}</span><span>재전송 ${r.retry} · 버림 ${r.drop}</span>
       <span>첫 도착 ${faults.length ? recovery(r) : '측정 불가'}</span></div>`).join('')}</div>`;
 }
@@ -183,7 +186,7 @@ export function review(api, open, copy, scope, focusFlow) {
     try {
       const data = await api(`compare?${params}&anchor=${index}&flow=${selected}&full=${+full}`);
       const batch = params.startsWith('batch=');
-      show(batch ? '세 방식 비교' : '실행 비교');
+      show(batch ? data.axis === 'reliability' ? '신뢰성 비교' : '세 방식 비교' : '실행 비교');
       const ids = Object.keys(data.flowSpread);
       const filter = ids.length ? `<label>흐름 <select id="compareFlow"><option value="">전체</option>${ids.map(id => `<option ${selected===id?'selected':''}>${id}</option>`).join('')}</select></label>` : '';
       content.innerHTML = `<div class="row actions"><button id="list">실행 기록</button>${filter}

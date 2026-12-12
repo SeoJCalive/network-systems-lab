@@ -12,6 +12,7 @@ from collections import defaultdict
 from .routing import ROUTERS
 from .scenario import flows
 from .faults import FAULTS
+from .reliability import SCHEMES, scheme
 
 
 def send(writer, obj):
@@ -63,6 +64,9 @@ class Node:
         self.held = {}
         self.refresh_at = defaultdict(int)
         self.flows = {f['id']: f for f in flows(self.s)}
+        self.policies = {fid: SCHEMES[scheme(self.s, f)] for fid, f in self.flows.items()}
+        if any(p.end for p in self.policies.values()):
+            self.seen.execute('CREATE TABLE IF NOT EXISTS relayed (id, attempt, PRIMARY KEY(id,attempt)) WITHOUT ROWID')
         router = ROUTERS[config['mode']]
         groups = defaultdict(list)
         for fid, flow in self.flows.items():
@@ -275,20 +279,45 @@ class Node:
         else:
             propagate()
 
+    def next_hop(self, peer):
+        self.attempt += 1
+        return (self.name, self.generation, peer, self.peers.get(peer), self.attempt)
+
+    def return_ack(self, msg):
+        # Follow this attempt's actual path in reverse, through the same queues and faults.
+        peer = msg['back'].pop()
+        msg['hop'] = self.next_hop(peer)
+        self.transport(peer, msg)
+
     def receive(self, peer, msg, stamp):
         seq, flow = msg['id'], msg['flow']
+        policy = self.policies[flow]
         if msg['kind'] == 'ACK':
+            if msg.get('back'):
+                self.emit('relayAck', flow=flow, id=seq, peer=peer, hop=msg['hop'], frame='ACK', stamp=stamp)
+                self.return_ack(msg)
+                return
             self.emit('ack', flow=flow, id=seq, peer=peer, hop=msg['hop'], stamp=stamp)
-            if seq in self.pending and tuple(msg['hop']) in self.pending[seq][1]:
+            if seq in self.pending and tuple(msg.get('origin', msg['hop'])) in self.pending[seq][1]:
                 self.pending[seq][0].set()
             return
-        duplicate = not self.seen.execute('INSERT OR IGNORE INTO seen VALUES (?)', (seq,)).rowcount
+        destination = self.name == self.flows[flow]['destination']
+        if policy.end and not destination:
+            # Suppress copies of an attempt, not the source's next attempt at the same packet.
+            duplicate = not self.seen.execute('INSERT OR IGNORE INTO relayed VALUES (?,?)', (seq, msg['attempt'])).rowcount
+        else:
+            duplicate = not self.seen.execute('INSERT OR IGNORE INTO seen VALUES (?)', (seq,)).rowcount
         self.emit('duplicate' if duplicate else 'receive', flow=flow, id=seq, peer=peer, hop=msg['hop'], stamp=stamp)
-        self.transport(peer, dict(kind='ACK', flow=flow, id=seq, hop=msg['hop']))
+        if policy.confirms(destination):
+            ack = dict(kind='ACK', flow=flow, id=seq, hop=msg['hop'])
+            if policy.end:
+                self.return_ack(dict(ack, origin=msg['origin'], back=msg['path'].copy()))
+            else:
+                self.transport(peer, ack)
         if duplicate:
             return
         msg['path'].append(self.name)
-        if self.name == self.flows[flow]['destination']:
+        if destination:
             self.emit('deliver', flow=flow, id=seq, path=msg['path'],
                       stamp=stamp, ms=round((stamp - msg['sent']) * 1000))
         else:
@@ -296,12 +325,14 @@ class Node:
 
     async def forward(self, msg):
         seq, flow = msg['id'], msg['flow']
-        ack, attempted = asyncio.Event(), set()
-        hops = set()
-        self.pending[seq] = (ack, hops)
+        policy = self.policies[flow]
+        waits = policy.waits(len(msg['path']) == 1)
+        ack, attempted, hops = asyncio.Event(), set(), set()
+        if waits:
+            self.pending[seq] = (ack, hops)
         previous = None
         try:
-            for attempt in range(4):
+            for attempt in range(1 + self.s.get('retries', 3)):
                 if attempt:
                     self.emit('retry', flow=flow, id=seq, attempt=attempt)
                 route = self.forwarding[flow].choose(msg['path'], previous, self.flows[flow]['destination'])
@@ -309,14 +340,18 @@ class Node:
                 if peer:
                     previous = peer
                     attempted.add(peer)
-                self.emit('pending', flow=flow, id=seq, peer=peer, attempt=attempt, peers=sorted(attempted))
+                if waits:
+                    self.emit('pending', flow=flow, id=seq, peer=peer, attempt=attempt, peers=sorted(attempted))
                 if peer:
-                    self.attempt += 1
-                    hop = (self.name, self.generation, peer, self.peers[peer], self.attempt)
+                    hop = self.next_hop(peer)
                     hops.add(hop)
+                    if waits and policy.end:
+                        msg.update(origin=hop, attempt=attempt)
                     self.transport(peer, dict(msg, hop=hop))
                 else:
                     self.emit('drop', flow=flow, id=seq, reason='no route')
+                if not waits:
+                    return
                 try:
                     await asyncio.wait_for(ack.wait(), self.s['timeout'] / 1000)
                     return
@@ -324,7 +359,8 @@ class Node:
                     self.emit('timeout', flow=flow, id=seq, peer=previous)
             self.emit('exhausted', flow=flow, id=seq)
         finally:
-            del self.pending[seq]
+            if waits:
+                del self.pending[seq]
             self.emit('settled', flow=flow, id=seq)
 
     def originate(self, seq, flow):

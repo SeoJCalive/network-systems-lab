@@ -125,3 +125,59 @@ class Storage(unittest.IsolatedAsyncioTestCase):
         self.assertLess(len(run.events), 10000)
         self.assertEqual(h.view(run.key)['links']['A:S']['S']['DATA'], len(run.events))
         self.assertFalse(h.db.execute('SELECT 1 FROM events WHERE run=?', (old.key,)).fetchone())
+
+
+class Reliability(unittest.IsolatedAsyncioTestCase):
+    def test_bounds(self):
+        for config in (dict(reliability='other'), dict(retries=-1), dict(retries=11), dict(retries=True)):
+            with self.assertRaises(ValueError):
+                validate(triangle() | config)
+
+    async def test_loss_and_kill(self):
+        lab = Lab(':memory:')
+        self.addAsyncCleanup(lab.close)
+        h = lab.history
+        for fault in [dict(type='loss', target='A:T', value=100), dict(type='down', target='A')]:
+            s = load(PRESETS/'triangle.json')
+            s.update(links=s['links'][:2], duration=1400, timeout=300, retries=3, routing='ls',
+                     sends=[dict(at=300, count=1)], faults=[dict(fault, at=150, duration=400)])
+            lab.start(s, 'reliability')
+            await lab.task
+            result = compare(h, [r.key for r in lab.runs])
+            self.assertEqual(set(result['spread']), {'none','hop','end'})
+            for r in lab.runs:
+                policy = r.scenario['reliability']
+                self.assertEqual(r.status, 'finished')
+                self.assertEqual(r.summary()['unfinished'], 0)
+                self.assertEqual(r.summary()['deliver'], int(policy!='none'))
+                retries = [e['node'] for e in r.events if e['kind']=='retry']
+                if policy == 'none':
+                    self.assertFalse(retries or r.summary()['ack'])
+                else:
+                    self.assertTrue(retries and r.summary()['ack'])
+                    if policy == 'end':
+                        self.assertEqual(set(retries), {'S'})
+                        self.assertEqual([e['node'] for e in r.events if e['kind']=='ack'], ['S'])
+                    elif fault['type']=='loss':
+                        self.assertEqual(set(retries), {'A'})
+                if fault['type']=='down':
+                    self.assertEqual(len({e['pid'] for e in r.events if e['node']=='A' and e['kind']=='ready'}), 2)
+                key, = h.import_trace(h.export([r.key]))
+                self.assertEqual(conditions(h, key)['reliability'], policy)
+                self.assertEqual(h.view(key, packet=1)['log'], h.view(r.key, packet=1)['log'])
+
+    async def test_mixed_flows_ack_loss(self):
+        lab = Lab(':memory:')
+        self.addAsyncCleanup(lab.close)
+        s = triangle()
+        s.update(duration=1100, timeout=180, reliability='none', retries=2,
+                 faults=[dict(type='loss', target='A:T', value=100, ackOnly=True, at=0, duration=950)])
+        s['flows'][0]['reliability'] = 'end'
+        for f in s['flows']:
+            f['pattern'] = dict(type='single', at=250)
+        lab.start(s, 'dv')
+        await lab.task
+        r, = lab.runs
+        self.assertEqual((r.summary()['retry'], r.summary()['exhausted'], r.summary()['deliver']), (2, 1, 2))
+        self.assertEqual(r.summary()['duplicate'], 2)
+        self.assertFalse(any(e['kind']=='pending' and e['flow']=='F2' for e in r.events))

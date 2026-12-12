@@ -49,7 +49,12 @@ export function nodeDetails(frame, id) {
     `<span>${packetButton(e.id, e.flow)} ${e.peers.join(' / ') || '경로 없음'}${e.attempt ? ` · 재시도 ${e.attempt}` : ''}</span>`);
   const routes = Object.entries(n.tables).filter(([fid]) => !frame.flow || frame.flow === fid).map(([fid,t]) =>
     routing(frame.summary.mode, `${fid} · ${frame.byFlow[fid].destination}`, t, t.rows || n.rows));
-  return `<div>${info}</div>${last}${peers.length ? sockets : '이웃 없음'}
+  const s = frame.scenario;
+  const schemes = (s.flows || [{id:'F1'}]).filter(f => !frame.flow || frame.flow === f.id).map(f => {
+    const k = f.reliability || s.reliability || 'hop';
+    return `${f.id} · ${catalog.reliability[k]}${k === 'none' ? '' : ` · 최대 ${s.retries ?? 3}회 · ${s.timeout} ms`}`;
+  });
+  return `<div>${info}</div><div>${schemes.join('<br>')}</div>${last}${peers.length ? sockets : '이웃 없음'}
     ${routes.join('')}${peers.length ? queues : ''}
     <div class="ids"><b>ACK 대기 ${waiting.length}</b>${waiting.join('')}</div>
     <div class="ids"><b>처리한 ID ${n.processed}</b>${n.seen.slice().reverse().map(i => packetButton(i, n.seenFlows[i])).join('')}

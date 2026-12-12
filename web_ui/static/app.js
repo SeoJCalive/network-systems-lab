@@ -33,6 +33,7 @@ function syncFlows() {
   $('source').value = f.source;
   $('sink').value = f.destination;
   $('pattern').value = p.type;
+  $('flowReliability').value = f.reliability || '';
   $('flowStart').value = (p.at || 0) / 1000;
   $('flowEnd').value = p.until ? p.until / 1000 : '';
   $('period').value = p.interval || s.interval;
@@ -157,6 +158,8 @@ function load(scenario, routing = scenario.routing || 'dv') {
   $('mode').value = mode = routing;
   $('timeout').value = s.timeout;
   $('limitMiB').value = s.limitMiB ?? 1024;
+  $('reliability').value = s.reliability ?? 'hop';
+  $('retries').value = s.retries ?? 3;
   $('interval').value = s.interval;
   $('delivery').value = 'single';
   rebuild();
@@ -211,6 +214,7 @@ function select(id) {
 function validation() {
   if (!$('timeout').validity.valid) return 'ACK 대기: 50~20,000 ms';
   if (!s.duration && !$('limitMiB').validity.valid) return '기록 한도: 1~16,384 MiB';
+  if (!$('retries').validity.valid) return `재전송: 0~${catalog.maxRetries}회`;
   if (!$('seed').validity.valid) return '시드: 0~2147483647';
   if (!$('end').validity.valid) return '종료: 1~3,600초 또는 빈칸';
   if (s.duration && s.duration < lastPlan()) return '마지막 일정보다 늦게 종료하세요.';
@@ -257,7 +261,7 @@ $('networkFile').onchange = async (e) => {
   } catch (error) { notice('망 파일을 확인하세요. ' + error.message); }
 };
 $('save').onclick = () => download(`${s.source}-${s.sink}.network.json`, { ...s, routing: mode });
-for (const id of ['seed', 'remember', 'end', 'control', 'capacity', 'slots', 'limitMiB']) {
+for (const id of ['seed', 'remember', 'end', 'control', 'capacity', 'slots', 'limitMiB', 'reliability', 'flowReliability', 'retries']) {
   $(id).oninput = render;
   $(id).onchange = () => {
     if (!$(id).validity.valid) return;
@@ -267,7 +271,13 @@ for (const id of ['seed', 'remember', 'end', 'control', 'capacity', 'slots', 'li
       if ($(id).value) link(selected)[id] = +$(id).value;
       else delete link(selected)[id];
     }
-    if (id === 'seed' || id === 'limitMiB') s[id] = +$(id).value;
+    if (['seed', 'limitMiB', 'retries'].includes(id)) s[id] = +$(id).value;
+    if (id === 'reliability') s.reliability = $(id).value;
+    if (id === 'flowReliability') {
+      s.flows ??= flows();
+      if ($(id).value) current().reliability = $(id).value;
+      else delete current().reliability;
+    }
     if (id === 'control') link(selected).control = $(id).value === 'all';
     if (id === 'remember') s.remember = $(id).value === 'keep';
     render();
@@ -567,7 +577,7 @@ function render() {
   $('modes').hidden = frozen || !!draft;
   $('modes').disabled = !!validation();
   $('manualLimit').hidden = !!s.duration;
-  $('limitMiB').disabled = frozen;
+  for (const id of ['limitMiB','reliability','flowReliability','retries']) $(id).disabled = frozen;
   $('save').disabled = frozen || !!validation();
   $('auto').textContent = !s.flows && s.duration && !s.sends ? `자동 전송 · ${s.interval} ms마다` : '';
   for (const id of [...flowInputs, 'editFlow']) $(id).disabled = frozen;
@@ -688,7 +698,13 @@ $('scheduleFault').onclick = () => {
   if (!selected) select(s.links.length ? linkId(s.links[0]) : s.source);
   $('type').focus();
 };
+$('axis').onchange = () => {
+  $('trialOrder').textContent = $('axis').value === 'reliability'
+    ? `${modes[mode]} · 모든 흐름에 ${Object.values(catalog.reliability).join(' → ')} 순으로 적용합니다.`
+    : Object.values(modes).join(' → ') + ' 순으로 같은 망과 시드, 일정을 씁니다.';
+};
 $('modes').onclick = () => {
+  $('axis').onchange();
   $('trialEnd').value = (s.duration || Math.max(6000, lastPlan() + 1000)) / 1000;
   $('trialInterval').value = $('interval').value || s.interval;
   $('autoSend').hidden = !!s.sends?.length || !!s.flows;
@@ -706,7 +722,7 @@ $('startTrials').onclick = () => {
   }
   $('trials').close();
   workspace = { scenario: s, mode };
-  command('start', { mode: 'compare', scenario, repetitions: +$('trialsCount').value });
+  command('start', { mode: $('axis').value, scenario: {...scenario, routing:mode}, repetitions: +$('trialsCount').value });
 };
 let savedDraft;
 $('draft').onclick = () => {
@@ -784,7 +800,11 @@ async function poll(initial = false) {
     if (!catalog.modes) {
       configure(await api('catalog'));
       $('mode').replaceChildren(...Object.entries(modes).map(([k, name]) => new Option(name, k)));
-      $('trialOrder').textContent = Object.values(modes).join(' → ') + ' 순으로 같은 망과 시드, 일정을 씁니다.';
+      for (const id of ['reliability','flowReliability']) {
+        $(id).replaceChildren(...Object.entries(catalog.reliability).map(([k, name]) => new Option(name, k)));
+      }
+      $('flowReliability').prepend(new Option('기본값', ''));
+      $('retries').max = catalog.maxRetries;
       $('examples').replaceChildren(...Object.entries(catalog.examples).map(([key, { name, description }]) => {
         const button = document.createElement('button'), label = document.createElement('b');
         label.textContent = name;
