@@ -106,6 +106,8 @@ $('return').onclick = () => {
   $('eventList').scrollTop = 0;
   if (archive) {
     archive = frame = null;
+    scope = workspace.scope;
+    exampleName = workspace.exampleName;
     load(workspace.scenario, workspace.mode);
   } else poll();
 };
@@ -239,11 +241,21 @@ $('new').onclick = () => {
   remember();
   load({ ...presets.triangle, nodes: [], links: [], source: '', sink: '' });
 };
-$('examples').ontoggle = () => {
+function placeExamples() {
+  const menu = $('examples');
+  if (!menu.matches(':popover-open')) return;
   const rect = $('example').getBoundingClientRect();
-  $('examples').style.top = rect.bottom + 6 + 'px';
-  $('examples').style.left = Math.max(8, Math.min(innerWidth - 296, rect.right - 282)) + 'px';
+  menu.style.top = Math.min(rect.bottom + 6, innerHeight - menu.offsetHeight - 8) + 'px';
+  menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, rect.left)) + 'px';
+}
+$('examples').onbeforetoggle = ({ newState, target }) => {
+  if (newState === 'open') {
+    target.style.left = '8px';
+    target.style.top = '8px';
+  }
 };
+$('examples').ontoggle = placeExamples;
+window.addEventListener('resize', placeExamples);
 function openExample(name) {
   if (!name || locked()) return;
   if ($('examples').matches(':popover-open')) $('examples').hidePopover();
@@ -370,7 +382,7 @@ function choose(action) {
 }
 $('add').onclick = () => choose('add');
 $('connect').onclick = () => choose('connect');
- document.onkeydown = (e) => {
+document.onkeydown = (e) => {
    if (e.key !== 'Escape' || $('examples').matches(':popover-open')) return;
    if ($('workbench').getAttribute('aria-pressed') === 'false') records.back();
    else select();
@@ -559,6 +571,7 @@ function render() {
   map.draw(running, first || selected, faults, error, trace, live() && !pending);
   $('highlight').textContent = trace ? `${trace.flow || ''} #${trace.id} · 통과한 링크 ${trace.links.size}` : '';
   $('history').hidden = $('tabs').hidden = !frame;
+  $('workbench').textContent = archive ? '기록 재생' : busy ? '실행 지도' : '망 편집·실행';
   $('partition').hidden = !!archive || !!batchId;
   $('partition').disabled = s.nodes.length < 2 || (frozen && !live()) || !!pending;
   $('return').hidden = !past && !archive;
@@ -580,8 +593,8 @@ function render() {
   if (batchId && busy) $('status').textContent = `${progress} · ${$('mode').selectedOptions[0].text} · ${states[r?.status] || states.starting}`;
   $('run').disabled = !!past || !!pending || ((!busy || draft) && !!validation());
   $('run').hidden = !!archive;
-   $('records').disabled = !!pending;
-   $('results').disabled = !!pending || busy;
+  $('records').disabled = !!pending;
+  $('results').disabled = !!pending || busy;
   $('draft').hidden = !busy || !!batchId || !!past;
   $('draft').disabled = !!pending;
   $('draft').textContent = draft ? '실행 화면으로' : '초안 편집';
@@ -612,9 +625,11 @@ function render() {
   $('editFlow').hidden = flows().length === 1;
   $('removeFlow').hidden = $('removeFlow').disabled;
   $('editFlow').parentElement.hidden = frozen && flows().length === 1;
-  $('hint').textContent = start ? '노드를 기동하고 TCP 연결을 확인합니다.'
+  $('scopeBar').querySelector('small').textContent = view ? '지도 · 상세 · 시간축 · 이벤트' : '출발·도착 · 전송 설정';
+  $('hint').textContent = start ? '노드를 시작하고 TCP 연결을 확인합니다.'
     : past ? (busy ? '다시 보는 동안에도 망은 계속 실행됩니다.' : '다시 보기')
-    : frozen ? '노드를 끌어 옮기거나, 노드와 링크를 눌러 내부 상태를 확인하세요.'
+    : batchId ? '비교 실행 중에는 상태만 볼 수 있습니다.'
+    : frozen ? '노드나 링크를 선택하면 상태를 보고 장애를 설정할 수 있습니다.'
     : tool === 'add' || !s.nodes.length ? '빈 곳을 눌러 노드를 놓으세요.'
     : tool === 'connect' ? (first ? `${first}에 연결할 노드를 선택하세요.` : '연결할 두 노드를 차례로 선택하세요.')
     : selected ? '빈 곳을 누르면 망 설정으로 돌아갑니다.'
@@ -729,7 +744,7 @@ $('modes').onclick = () => {
   $('trialInterval').value = $('interval').value || s.interval;
   $('autoSend').hidden = !!s.sends?.length || !!s.flows;
   trialPlan();
-   records.setup();
+  records.setup();
 };
 function trialPlan() {
   const duration = millis('trialEnd');
@@ -747,7 +762,7 @@ function trialPlan() {
 }
 $('trialEnd').oninput = $('trialInterval').oninput = trialPlan;
 $('fromRecords').onclick = () => records.list();
- $('cancelTrials').onclick = () => records.back();
+$('cancelTrials').onclick = () => records.back();
 $('startTrials').onclick = () => {
   if (['trialEnd', 'trialsCount', 'trialInterval'].some((id) => !$(id).reportValidity())) return;
   const scenario = { ...s, duration: millis('trialEnd'), interval: +$('trialInterval').value };
@@ -756,7 +771,7 @@ $('startTrials').onclick = () => {
     $('trialInfo').textContent = '마지막 일정보다 늦게 종료하세요.';
     return;
   }
-  $('trials').close();
+  records.back();
   workspace = { scenario: s, mode };
   command('start', { mode: $('axis').value, scenario: {...scenario, routing:mode}, repetitions: +$('trialsCount').value });
 };
@@ -777,8 +792,9 @@ $('draft').onclick = () => {
   }
 };
 function openRecord(key, at, packet, selectedFlow) {
+  if (!archive) workspace = { scenario: s, mode, scope, exampleName };
+  exampleName = '';
   if (selectedFlow != null) scope = selectedFlow;
-  if (!archive) workspace = { scenario: s, mode };
   archive = key;
   cursor = at;
   frame = past = null;
@@ -799,7 +815,7 @@ async function copy(key, range) {
     if (range) notice(`${seconds(range[0])}–${seconds(range[1])}초를 0초부터 복사했습니다. 경계에 걸친 장애는 구간 안의 시간만 남겼습니다.`);
   } catch (e) { notice(e.message); }
 }
- const records = review(api, openRecord, copy, () => scope);
+const records = review(api, openRecord, copy, () => scope);
 $('records').onclick = () => records.list();
 $('copy').onclick = () => copy(frame.summary.key);
 
@@ -908,7 +924,7 @@ async function poll(initial = false) {
       if (!busy && !past && selected === partition) select();
       else render();
     }
-     document.querySelector('main').hidden = $('workbench').getAttribute('aria-pressed') === 'false';
+    document.querySelector('main').hidden = $('workbench').getAttribute('aria-pressed') === 'false';
     if (busy) timer = setTimeout(poll, 120);
   } catch (e) {
     if (ticket !== request) return;

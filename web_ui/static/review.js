@@ -6,29 +6,36 @@ const ms = (value, fallback = '없음') => value == null ? fallback : `${+value.
 const when = (r) => new Date(r.created * 1000).toLocaleString('ko-KR', { hour12: false });
 const fault = (f) => `${targetText(f.target)} · ${faultText(f)}`;
 const recovery = (r) => !r.affected?.length ? '측정 불가' : !r.opportunities ? '측정 불가 · 전송 없음' : r.overlap ? '원인 구분 불가' : ms(r.recovery, '도착 없음');
-const change = (r, key) => r.overlap ? '원인 구분 불가' : ms(r[key], '변경 없음');
+function change(r, key) {
+  if (r.overlap) return '장애가 겹쳐 구분 불가';
+  if (r[key] < 0) return `기준 시각보다 ${ms(-r[key])} 전`;
+  return ms(r[key], key === 'detection' ? '감지되지 않음' : '변경 없음');
+}
 const rate = (r) => r.send ? `${(r.deliver * 100 / r.send).toFixed(1)}%` : '측정 불가';
 function load(r) {
   return ['planned','dispatch','send','deliver'].map((k) =>
-    `<span>${k === 'deliver' ? '부하 중 도착' : catalog.metrics[k].label}<b>${(k === 'deliver' ? r.loadDelivered : r[k]) ?? '기록 없음'}</b><small>${r.rates[k] == null ? '—' : r.rates[k] + '건/초'}</small></span>`).join(' → ') +
-    `<span>최종 도착<b>${r.deliver}</b><small>대기 포함</small></span>`;
+    `<span>${k === 'deliver' ? '전송 중 도착' : catalog.metrics[k].label}<b>${(k === 'deliver' ? r.loadDelivered : r[k]) ?? '기록 없음'}</b><small>${r.rates[k] == null ? '—' : r.rates[k] + '건/초'}</small></span>`).join('') +
+    `<span>최종 도착<b>${r.deliver}</b><small>중복 제외</small></span>`;
 }
 function affected(r, field) {
-  if (!r.affected.length) return '측정 불가';
+  if (!r.affected.length) return '장애 직전 이 구간을 지나지 않음';
   function value(p) {
     if (field === 'restored') return p.restored ? change(p.restored, 'route') : '측정 불가';
     if (field === 'route') return change(p, 'route');
     return recovery(p) + (p.arrival ? ` · <button data-open="${r.key}" data-trace="${p.arrival}">#${p.arrival}</button>` : '');
   }
   if (!Object.keys(r.byFlow).length) return value(r);
-  return r.affected.map(id => `${id} ${value(r.byFlow[id])}`).join(' · ') + `　<b>최대 ${value(r)}</b>`;
+  if (r.affected.length === 1) return `${r.affected[0]} · ${value(r)}`;
+  return r.affected.map(id => `${id} ${value(r.byFlow[id])}`).join('<br>') + `<br><b>가장 늦은 값 · ${value(r)}</b>`;
 }
 function interval(r) {
   const plan = r.intervals.map(x => `${x.flow} ${x.interval ? x.interval+' ms' : '중단'}`).join(' · ') || (r.scenario.sends ? '예약' : '수동');
-  return `계획 ${plan} · 실제 중앙값 ${ms(r.medianGap,'측정 불가')} · 최대 ${ms(r.maxGap,'측정 불가')}`;
+  return `${plan}<br>실제 간격 · 중앙값 ${ms(r.medianGap,'측정 불가')} · 최대 ${ms(r.maxGap,'측정 불가')}`;
 }
 function missing(r) {
-  return r.planned == null ? '기록 없음' : `${r.planned-r.send}건 · 시각 지남 ${r.misses.late || 0} · 출발 중지 ${r.misses.source || 0} · 지시 후 미송신 ${r.dispatch-r.send}`;
+  if (r.planned == null) return '기록 없음';
+  if (r.planned === r.send) return '누락 없음';
+  return `${r.planned-r.send}건 누락 · 시간 초과 ${r.misses.late || 0} · 출발 노드 중지 ${r.misses.source || 0} · 요청 후 전송 안 됨 ${r.dispatch-r.send}`;
 }
 
 
@@ -58,13 +65,14 @@ function table(rows) {
 }
 
 function differences(runs) {
-  const conditions = runs.map(({ scenario: s, policy, manual, manualSends, intervals, timing }) => ({
-    '신뢰성': [catalog.reliability[policy.reliability], ...Object.entries(policy.overrides).map(([id,k]) => `${id} ${catalog.reliability[k]}`)].join(', '),
+  const conditions = runs.map(({ scenario: s, mode, policy, manual, manualSends, intervals, timing }) => ({
+    '경로 선택': modes[mode],
+    '재전송 방식': [catalog.reliability[policy.reliability], ...Object.entries(policy.overrides).map(([id,k]) => `${id} ${catalog.reliability[k]}`)].join(', '),
     '최대 재전송': `${policy.retries}회`,
     '흐름 일정': s.flows?.map(({id,source,destination,pattern:p}) => `${id} ${source} → ${destination} · ${p.type === 'manual' ? '수동' : `${seconds(p.at)}초 ${p.interval ? p.interval+' ms마다' : (p.count || 1)+'건'}${p.until ? ' · '+seconds(p.until)+'초 중단' : ''}`}`).join(', ') || `${s.source} → ${s.sink}`,
     '노드': s.nodes.map((n) => n.id).sort().join(', '),
     '링크': s.links.map((l) => `${l.a}–${l.b} ${l.ms} ms · ${l.capacity ? l.capacity+'프레임/초' : '무제한'} · ${l.slots || 4}칸${l.control ? ' (제어 포함)' : ''}`).sort().join(', '),
-    '시드': s.seed, 'ACK 대기': ms(s.timeout), '재시작': s.remember === false ? '기억 초기화' : '처리 ID 유지',
+    '난수 시작값': s.seed, 'ACK 대기': ms(s.timeout), '재시작': s.remember === false ? '처리한 번호 삭제' : '처리한 번호 유지',
     '종료': s.duration ? `${seconds(s.duration)}초` : '수동 중지',
     '전송': s.sends ? s.sends.map((x) => `${x.flow || 'F1'} ${seconds(x.at)}초 × ${x.count}`).join(', ') || '없음'
       : s.flows ? '흐름 일정' : s.duration ? `${s.interval} ms마다` : '수동',
@@ -94,22 +102,27 @@ function pair(runs, aligned) {
   const row = (name, fn) => [name, ...runs.map(fn)];
   const changes = differences(runs);
   const different = runs[0].send !== runs[1].send || runs[0].rates.send !== runs[1].rates.send;
-  return `<h3>달라진 조건</h3>${changes.length ? table(changes) : runs[0].mode === runs[1].mode ? '시작 조건이 같습니다.' : '라우팅만 다릅니다.'}
-    ${table([row('발송과 도착 · 건', (r) => `<button data-open="${r.key}">${modes[r.mode]} 열기</button><div class="load">${load(r)}</div>`),
-    row('발송 간격', interval), row('누락', missing),
-    row('전달률', (r) => `<b>${rate(r)}</b>${different ? ' · 발송량 다름' : ''}`)])}
-    <h3>도착 지연 · ${aligned ? '장애 적용 확인이 0초' : '공통 장애 없음 · 실행 시작이 0초'}</h3>
-    ${table([row('지연 (ms)', plot), ...(aligned ? [row('적용 시각', (r) => `${seconds(r.zero)}초`),
-      row('이웃 단절 감지', (r) => change(r,'detection')), row('출발지 경로 변경', (r) => affected(r,'route')),
-      row('장애 후 전송 → 첫 도착', (r) => affected(r,'recovery')),
-      row('해제 후 경로 변경', (r) => affected(r,'restored'))] : []),
-      row('출발지 경로' + (aligned ? ' · 적용 기준' : ''), (r) => `<div class="changes">${r.changes.map((e) => `<button data-open="${r.key}" data-at="${e.received}">${e.t>0?'+':''}${seconds(e.t)}초　${e.flow} · ${pathText(e.path)}</button>`).join('') || '경로 없음'}</div>`),
+  const headers = ['실행 기록', ...runs.map((r,i) => `<button data-open="${r.key}">${i+1}. ${modes[r.mode]} 열기</button><small>${when(r)}</small>`)];
+  const baseline = aligned ? '기준 시각' : '실행 시작';
+  return `<h3>달라진 조건</h3>${table([headers, ...changes])}${changes.length ? '' : '시작 조건이 같습니다.'}
+    ${aligned ? `<h3>장애 후 걸린 시간</h3>${table([
+      row('기준 시각', r => `${r.installed ? '최초 적용' : '적용 확인'} ${seconds(r.zero)}초`),
+      row('이웃 연결 끊김 감지', r => change(r,'detection')),
+      row('출발지 경로 변경', r => affected(r,'route')),
+      row('새 패킷 첫 도착', r => affected(r,'recovery')),
+      row('해제 후 경로 변경', r => affected(r,'restored'))])}` : ''}
+    <h3>전송과 도착</h3>${table([row('패킷 수 (건)', r => `<div class="load">${load(r)}</div>`),
+    row('전송 간격', interval), row('전송 누락', missing),
+    row('최종 도착률', r => `<b>${rate(r)}</b>${different ? ' · 전송량 다름' : ''}`)])}
+    <h3>도착 지연 · ${baseline}이 0초</h3>
+    ${table([row('지연 (ms)', plot),
+      row('출발지 경로', (r) => `<div class="changes">${r.changes.map((e) => `<button data-open="${r.key}" data-at="${e.received}">${e.t>0?'+':''}${seconds(e.t)}초　${e.flow} · ${pathText(e.path)}</button>`).join('') || '경로 없음'}</div>`),
     ])}
-    <h3>전체 결과</h3>${table([row('고유 도착 / 전송', (r) => `<b>${r.deliver} / ${r.send}</b>`),
+    <h3>실행 결과</h3>${table([row('최종 도착 / 전송', (r) => `<b>${r.deliver} / ${r.send}</b>`),
       ...Object.entries(catalog.metrics).filter(([key]) => !['planned','dispatch','skipped','send','deliver','latency','retry','redelivery','drop','overflow','routeChanges','unfinished','recovery'].includes(key))
         .map(([key, meta]) => row(meta.label, r => r[key] == null ? '기록 없음' : `${r[key]}${meta.unit}`)),
-      row('평균 지연', (r) => ms(r.latency, '측정 불가')), row('재전송 · 재전달', (r) => `${r.retry} · ${r.redelivery}`),
-      row('버림 · 큐 초과', (r) => `${r.drop} · ${r.overflow}`), row('경로 변경 · 미완료', (r) => `${r.routeChanges} · ${r.legacy ? '기록 없음' : r.unfinished}`)])}`;
+      row('평균 지연', (r) => ms(r.latency, '측정 불가')), row('재전송', r => r.retry), row('같은 패킷 다시 전달', r => r.redelivery),
+      row('버림', r => r.drop), row('대기열 초과', r => r.overflow), row('경로 변경 횟수', r => r.routeChanges), row('미완료', r => r.legacy ? '기록 없음' : r.unfinished)])}`;
 }
 
 function trials({ runs, spread, faults, flowSpread, flow, axis }) {
@@ -118,7 +131,7 @@ function trials({ runs, spread, faults, flowSpread, flow, axis }) {
   const names = Object.keys(spread);
   const rows = Object.entries(catalog.metrics).map(([key, { label, unit }]) => [`${label} (${unit})`, ...names.map((mode) => {
     const m = spread[mode][key];
-    return !m ? '측정 불가' : `<b>${+m.median.toFixed(2)}</b>　${m.low}–${m.high}${m.n < runs.length / names.length ? ` (${m.n}회)` : ''}`;
+    return !m ? '측정 불가' : `<b>${+m.median.toFixed(2)}</b>${m.n > 1 ? ` (${m.low}–${m.high})` : ''}${m.n < runs.length / names.length ? ` (${m.n}회)` : ''}`;
   })]);
   const different = new Set(runs.map(r => r.send)).size > 1;
   const flowRows = Object.entries(flowSpread).filter(([id]) => !flow || flow === id).flatMap(([id, groups]) => {
@@ -129,13 +142,14 @@ function trials({ runs, spread, faults, flowSpread, flow, axis }) {
       return [`${id} · ${f.source} → ${f.destination}`, labels[mode], ...['send','deliver','deliveryRate','throughput','latency','retry','overflow','routeChanges',faults.length?'recovery':'firstArrival'].map(k => value(group[k]))];
     });
   });
-  const summary = flowRows.length ? `<h3>흐름별 결과 · 중앙값과 범위</h3><div class="flowTable">${table([['흐름','방식','송신','최종 도착','도착률 %','부하 중 건/초','지연 ms','재전송','큐 초과','경로 변경',faults.length?'장애 후 ms':'첫 도착 ms'],...flowRows])}</div>` : '';
-  const impact = faults.length ? `<h3>장애 직전 해당 구간을 지난 흐름</h3>${table([['방식', '경로 변경', '장애 후 전송 → 첫 도착'],
+  const range = runs.length > names.length ? ' · 중앙값 (최소–최대)' : '';
+  const summary = flowRows.length ? `<h3>흐름별 결과${range}</h3><div class="flowTable">${table([['흐름','방식','전송','최종 도착','도착률 %','전송 중 도착 건/초','지연 ms','재전송','대기열 초과','경로 변경 횟수',faults.length?'장애 후 첫 도착 ms':'첫 도착 ms'],...flowRows])}</div>` : '';
+  const impact = faults.length ? `<h3>장애 후 걸린 시간</h3>${table([['방식', '출발지 경로 변경', '새 패킷 첫 도착'],
     ...runs.map(r => [labels[r.variant], affected(r, 'route'), affected(r, 'recovery')])])}` : '';
   return `${impact}${summary}<div class="trialLoads">${runs.map((r,i) => `<div><b>${Math.floor(i/names.length)+1}회 · ${labels[r.variant]}</b>
-    <div class="load">${load(r)}</div><span>${rate(r)}${different ? ' · 발송량 다름' : ''}<br>${interval(r)}<br>${missing(r)}</span></div>`).join('')}</div>
-    <p>${axis === 'reliability' ? modes[runs[0].mode] : catalog.reliability[first.reliability || 'hop']} · 재전송 최대 ${first.retries ?? 3}회 · 노드 ${first.nodes.length} · 링크 ${first.links.length} · 시드 ${first.seed} · ${seconds(first.duration)}초씩 · ${first.flows ? '흐름 일정' : first.sends ? '예약 전송' : `${first.interval} ms마다 전송`}</p>
-    <h3>${flow || '전체'} 결과 · 중앙값과 범위</h3>${table([['방식', ...names.map((n) => labels[n])], ...rows])}
+    <div class="load">${load(r)}</div><span>도착률 ${rate(r)}${different ? ' · 전송량 다름' : ''}<br>${interval(r)}<br>${missing(r)}</span></div>`).join('')}</div>
+    <p>${axis === 'reliability' ? modes[runs[0].mode] : catalog.reliability[first.reliability || 'hop']} · 재전송 최대 ${first.retries ?? 3}회 · 노드 ${first.nodes.length} · 링크 ${first.links.length} · 난수 시작값 ${first.seed} · ${seconds(first.duration)}초씩 · ${first.flows ? '흐름별 일정' : first.sends ? '예약 전송' : `${first.interval} ms마다 전송`}</p>
+    <h3>${flow || '전체'} 결과${range}</h3>${table([['방식', ...names.map((n) => labels[n])], ...rows])}
     <h3>회차별 기록</h3><div class="trials">${runs.map((r, i) => `<div><button data-open="${r.key}">${Math.floor(i / 3) + 1}회 · ${labels[r.variant]}</button>
       <span>도착 ${r.deliver} / ${r.send}　${ms(r.latency, '—')}</span><span>재전송 ${r.retry} · 버림 ${r.drop}</span>
       <span>첫 도착 ${faults.length ? recovery(r) : '측정 불가'}</span></div>`).join('')}</div>`;

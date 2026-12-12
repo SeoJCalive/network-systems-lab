@@ -1,15 +1,17 @@
 import { catalog, states, kinds, packetButton, seconds, pathText } from './copy.js';
 
+const costText = value => String(value).replace(/\d+\.\d{3,}/g, n => +Number(n).toFixed(2));
+
 function table(headers, rows) {
   return `<table><thead><tr>${headers.map((h) => `<th>${h}</th>`).join('')}</tr></thead>
-    <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${costText(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
 }
 
 function routing(mode, target, route, rows) {
   if (!route) return '';
   const { path, cost } = route;
   const { label, reason, columns } = catalog.modes[mode];
-  return `<h3>도착 ${target}<span>${pathText(path)}${cost != null ? ` · ${cost} ms` : ''}</span></h3>
+  return `<h3>도착 ${target}<span>${pathText(path)}${cost != null ? ` · ${costText(cost)} ms` : ''}</span></h3>
     <div>${label} · ${reason}</div>${table(columns, rows)}`;
 }
 

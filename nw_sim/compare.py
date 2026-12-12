@@ -103,6 +103,7 @@ def interventions(history, key):
             if kind == 'applied':
                 item['zero'] = e.get('occurred', t)
                 item['confirmed'] = t
+                item['installed'] = 'occurred' in e
                 matched[item['pair']] = item
             else:
                 item.setdefault('until', t)
@@ -263,6 +264,7 @@ def measure(history, key, anchor, entries, flow=None, full=False):
         reasons = result['misses']
     return dict(result, scenario=s, policy=signature(s), manual=actions, manualSends=manual, intervals=intervals, misses=reasons,
                 zero=zero, confirmed=anchor.get('confirmed') if anchor else None,
+                installed=bool(anchor and anchor.get('installed')),
                 domain=[low-zero, high-zero], series=history.points(key, low, high, zero, selected),
                 changes=changes, byFlow=by_flow)
 
@@ -280,6 +282,7 @@ def compare(history, keys, index=0, flow=None, full=False):
     axis = 'reliability' if len({r['policy']['reliability'] for r in runs}) > 1 else 'routing'
     for r in runs:
         r['variant'] = r['policy']['reliability'] if axis == 'reliability' else r['mode']
+        r['created'], = history.db.execute('SELECT created FROM runs WHERE key=?', (r['key'],)).fetchone()
     by_flow = {fid: spread([dict(r['byFlow'].get(fid, r), variant=r['variant'], status=r['status']) for r in runs])
                for fid in common_ids} if any(r['byFlow'] for r in runs) else {}
     return dict(runs=runs, faults=[anchors[0][1][sig]['fault'] for sig in common], spread=spread(runs),
