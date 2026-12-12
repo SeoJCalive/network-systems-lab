@@ -9,93 +9,100 @@
   </head>
   <body>
     <header>
-      <svg class="mark" viewBox="0 0 36 32" aria-hidden="true">
-        <path d="M5 16h6L22 5h9M11 16l11 11h9" stroke="currentColor" fill="none" stroke-width="3" />
-        <circle cx="5" cy="16" r="5" />
-        <circle cx="30" cy="5" r="5" />
-        <circle cx="30" cy="27" r="5" />
-      </svg>
       <h1>Network Systems Lab</h1>
-      <span class="host">TCP &nbsp;127.0.0.1 <span id="controller"></span></span>
-      <div class="spacer"></div>
-      <button id="import" data-icon="upload" class="quiet"></button
-      ><input id="file" type="file" accept=".json" hidden />
-      <button id="export" data-icon="download" class="quiet"></button>
+      <div class="row files">
+        <button id="new">새 망</button>
+        <select id="example" aria-label="예제">
+          <option value="">예제</option>
+          <option value="triangle">직통과 경유</option>
+          <option value="line">직선 중계</option>
+          <option value="dual">원본 이중 경로</option>
+        </select>
+      </div>
+      <div class="row launch">
+        <output id="status">실행 전</output>
+        <button id="run" disabled>실행</button>
+      </div>
     </header>
     <div id="notice" role="alert" hidden></div>
-    <main>
-      <section class="tools">
-        <div class="group">
-          <label
-            ><span data-text="scenario"></span
-            ><select id="preset"></select
-          ></label>
-          <label
-            ><span data-text="mode"></span
-            ><select id="mode"></select
-          ></label>
-          <button id="compare" data-icon="compare"></button>
+    <main hidden>
+      <section class="stage" aria-label="망 그리기">
+        <div class="row tools">
+          <button id="add" aria-pressed="false">+ 노드</button>
+          <button id="connect" aria-pressed="false">연결</button>
+          <button id="undo">되돌리기</button>
+          <span id="counts"></span>
         </div>
-        <div class="group">
-          <span id="status"></span>
-          <button id="run"></button>
-          <button id="inject" data-icon="bolt" class="primary"></button>
+        <div class="canvas">
+          <div id="graph" aria-label="네트워크 망"></div>
         </div>
+        <div id="hint" role="status"></div>
       </section>
-      <div id="comparison" hidden></div>
-      <div class="work">
-        <section class="stage">
-          <div class="legend">
-            <span id="counts"></span>
-            <div class="spacer"></div>
-            <span class="dots data">DATA</span><span class="dots ack">ACK</span
-            ><span class="dots fault" data-text="fault"></span
-            ><button class="quiet" id="info" data-icon="info"></button>
+      <aside>
+        <section id="settings">
+          <h2>망 설정</h2>
+          <div class="ends">
+            <label>출발<select id="source"></select></label>
+            <span>→</span>
+            <label>도착<select id="sink"></select></label>
           </div>
-          <div id="graph"></div>
-          <div class="transport">
-            <button id="play" class="quiet"></button><output id="elapsed"></output>
-            <div class="rail">
-              <div id="markers"></div>
-              <input id="seek" type="range" min="0" step="1" value="0" />
+          <label>라우팅
+            <select id="mode">
+              <option value="dv">거리 벡터</option>
+              <option value="ls">링크 상태</option>
+              <option value="fixed">고정 경로</option>
+            </select>
+          </label>
+          <label>ACK 대기 <span><input id="timeout" type="number" min="50" max="20000" required /> ms</span></label>
+          <p>종료 <span>수동 중지</span></p>
+        </section>
+        <section id="detail" hidden>
+          <div class="row"><h2 id="target"></h2><button id="back">망 설정</button></div>
+          <div id="edit">
+            <label id="nameField">이름 <input id="name" maxlength="10" autocomplete="off" /></label>
+            <label id="delayField">지연 <span><input id="delay" type="number" min="1" max="1000" required /> ms</span></label>
+            <button id="remove"></button>
+          </div>
+          <div id="inspect" hidden>
+            <p id="observation"></p>
+            <div id="apply">
+              <label>장애 <select id="type"></select></label>
+              <label id="valueField"><span id="parameter"></span>
+                <span><input id="value" type="number" min="1" required /> <span id="unit"></span></span>
+              </label>
+              <label id="ackField"><input type="checkbox" id="ackOnly" /> ACK만 손실</label>
+              <button id="inject">지금 적용</button>
             </div>
-            <span id="duration"></span><button id="follow"></button>
+            <div id="active" hidden>
+              <p id="fault" role="status"></p>
+              <button id="clear">해제</button>
+            </div>
           </div>
         </section>
-        <aside>
-          <div id="totals"></div>
-          <section id="chart"></section>
-          <section class="schedule">
-            <h2 data-text="schedule"></h2>
-            <div id="schedule"></div>
-          </section>
-        </aside>
-      </div>
-      <section class="trace">
-        <div class="bar">
-          <nav>
-            <button id="events" data-icon="list"></button
-            ><button id="processes" data-icon="cpu"></button
-            ><button id="faults" data-icon="bolt"></button>
-          </nav>
-          <div class="spacer"></div>
-          <select id="filter"></select
-          ><button id="logDownload" data-icon="download" class="quiet"></button>
+        <div id="validation" role="alert"></div>
+        <section class="route">
+          <h2>현재 경로</h2>
+          <output id="route"></output>
+        </section>
+      </aside>
+      <section class="traffic" aria-label="패킷 전송">
+        <div class="row sender">
+          <h2>전송</h2>
+          <strong id="pair"></strong>
+          <select id="delivery" aria-label="전송 방식">
+            <option value="single">한 건</option>
+            <option value="batch">묶음</option>
+            <option value="repeat">반복</option>
+          </select>
+          <label id="batch" hidden><input id="amount" aria-label="묶음 크기" type="number" min="2" max="20" value="3" required /> 건</label>
+          <label id="repeat" hidden><input id="interval" aria-label="반복 간격" type="number" min="100" max="10000" value="500" required /> ms마다</label>
+          <button id="send" disabled>보내기</button>
         </div>
-        <div class="scroll">
-          <table>
-            <thead id="columns"></thead>
-            <tbody id="rows"></tbody>
-          </table>
+        <div class="result">
+          <span id="totals"></span>
+          <output id="packet"></output>
         </div>
       </section>
     </main>
-    <dialog id="dialog">
-      <div class="bar">
-        <h2 id="title"></h2>
-        <button id="close" class="quiet" data-icon="x"></button>
-      </div>
-      <div id="body"></div>
-    </dialog>
   </body>
 </html>

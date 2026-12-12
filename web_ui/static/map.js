@@ -1,100 +1,91 @@
-import L from './copy.js';
 import { edge } from './trace.js';
+import { states, faultText } from './copy.js';
 
-const glyphs = {
-  host: 'M4 4H28V21H4ZM16 21V27M9 27H23M9 9L12 12L9 15M16 15H21',
-  sink: 'M4 4H28V14H4ZM4 18H28V28H4ZM9 9H10M9 23H10M19 9H23M19 23H23',
-  relay: 'M4 11H27L21 5M28 21H5L11 27',
-  agent: 'M16 3L28 9V23L16 29L4 23V9ZM4 9L16 16L28 9M16 16V29',
-};
-
-export function topology(root, s, detail) {
+export function topology(root, s, clear) {
   const points = new Map(s.nodes.map((n) => [n.id, n]));
-  const links = new Map();
-  const buttons = new Map();
-  const line = (a, b) => {
-    const dx = (b.x - a.x) * 0.42;
-    return `M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx},${b.y} ${b.x},${b.y}`;
-  };
-  root.innerHTML = `<svg class="wires" viewBox="0 0 960 375" preserveAspectRatio="none">
-    ${s.links.map((l) => `<path d="${line(points.get(l.a), points.get(l.b))}"/>`).join('')}
-    </svg><div class="packets"></div>`;
-  const packets = root.querySelector('.packets');
-  for (const [i, l] of s.links.entries()) {
+  const items = [];
+  root.innerHTML = '<svg viewBox="0 0 960 375" preserveAspectRatio="none" aria-hidden="true"></svg>';
+  const svg = root.firstChild;
+  root.parentNode.classList.toggle('large', s.nodes.length > 4);
+
+  function item(id, kind) {
+    const box = document.createElement('div');
+    box.className = `item ${kind}`;
+    box.innerHTML = `<button class="pick"><strong></strong><small></small></button>
+      <div class="fault" hidden><span></span><button>해제</button></div>`;
+    const pick = box.querySelector('.pick');
+    pick.dataset.id = id;
+    const fault = box.querySelector('.fault');
+    fault.lastChild.onclick = () => clear(id);
+    root.append(box);
+    const entry = { id, box, pick, fault, text: pick.firstChild, info: pick.lastChild };
+    items.push(entry);
+    return entry;
+  }
+  for (const l of s.links) {
     const id = edge(l.a, l.b);
-    const path = root.querySelectorAll('path')[i];
-    const mid = path.getPointAtLength(path.getTotalLength() / 2);
-    const label = button(id, mid, 'wire-label');
-    links.set(id, { path, label, l, length: path.getTotalLength() });
+    const line = document.createElementNS(svg.namespaceURI, 'line');
+    line.dataset.id = id;
+    svg.append(line);
+    const hit = line.cloneNode();
+    hit.classList.add('hit');
+    svg.append(hit);
+    Object.assign(item(id, 'link'), { line, hit, link: l });
   }
-  for (const n of s.nodes) {
-    const el = button(n.id, n, 'machine');
-    const type =
-      n.id === s.source ? 'host' : n.id === s.sink ? 'sink' : n.id === 'Agent' ? 'agent' : 'relay';
-    el.innerHTML = `<span class="device"><svg viewBox="0 0 32 32"><path d="${glyphs[type]}"/></svg><i></i></span><strong>${n.id}</strong><small></small>`;
-    buttons.set(n.id, el);
+  for (const n of s.nodes) item(n.id, 'node').point = n;
+
+  function position() {
+    for (const entry of items) {
+      const { point, link, box } = entry;
+      let x, y;
+      if (point) ({ x, y } = point);
+      else {
+        const a = points.get(link.a), b = points.get(link.b);
+        x = (a.x + b.x) / 2;
+        y = (a.y + b.y) / 2;
+        for (const line of [entry.line, entry.hit]) {
+          line.setAttribute('x1', a.x);
+          line.setAttribute('y1', a.y);
+          line.setAttribute('x2', b.x);
+          line.setAttribute('y2', b.y);
+        }
+      }
+      box.style.left = x / 9.6 + '%';
+      box.style.top = y / 3.75 + '%';
+      box.classList.toggle('above', y > 295);
+      box.classList.toggle('side', y < 230 && x > 270 && x < 690);
+      box.classList.toggle('west', x < 480);
+    }
   }
-  function button(id, pt, cls) {
-    const el = document.createElement('button');
-    el.className = cls;
-    el.style.left = pt.x / 9.6 + '%';
-    el.style.top = pt.y / 3.75 + '%';
-    el.onclick = () => detail(id);
-    root.append(el);
-    return el;
+  position();
+
+  function draw(frame, selection, faults, error) {
+    const path = frame?.nodes.get(s.source).path || [];
+    const route = new Set(path.slice(1).map((n, i) => edge(path[i], n)));
+    for (const { id, pick, text, info, line, link, fault } of items) {
+      const f = faults.find((a) => a.target === id);
+      pick.setAttribute('aria-pressed', id === selection);
+      if (link) {
+        const open = frame?.connections.has(id);
+        line.classList.toggle('offline', !!frame && !open);
+        line.classList.toggle('emphasis', route.has(id));
+        text.textContent = `${link.ms} ms`;
+        info.textContent = frame ? (open ? 'TCP 연결됨' : 'TCP 미연결') : '';
+        pick.setAttribute('aria-label', `${link.a} – ${link.b} · ${text.textContent} ${info.textContent}`);
+      } else {
+        const node = frame?.nodes.get(id);
+        const role = id === s.source ? '출발' : id === s.sink ? '도착' : '중계';
+        text.textContent = id;
+        info.textContent = error?.startup && error.node === id ? '기동 실패'
+          : node ? states[node.status] + (node.pid ? `\nPID ${node.pid}` : '') : role;
+        pick.setAttribute('aria-label', `${id} · ${info.textContent}`);
+      }
+      fault.hidden = !f;
+      if (f) {
+        fault.firstChild.textContent = `${faultText(f)} · ${f.applied ? '적용됨' : '적용 중'}`;
+        fault.lastChild.setAttribute('aria-label', `${id} 장애 해제`);
+      }
+    }
   }
-  return (f) => {
-    const path = f.nodes.get(s.source).path;
-    const route = new Set(path.slice(1).map((id, i) => edge(path[i], id)));
-    for (const [id, el] of buttons) {
-      const n = f.nodes.get(id);
-      el.dataset.state = n.status;
-      el.classList.toggle('selected', path.includes(id));
-      el.title = `${id} · ${L[n.status]} · PID ${n.pid || '—'} · TCP ${n.port || '—'}`;
-      el.setAttribute('aria-label', el.title);
-      const small = el.querySelector('small');
-      const text = n.status === 'running' ? `PID ${n.pid}` : L[n.status];
-      if (small.textContent !== text) small.textContent = text;
-    }
-    for (const [id, { path, label, l }] of links) {
-      const faults = f.active.filter((a) => a.target === id);
-      const ms = l.ms + faults.reduce((v, a) => v + (a.type === 'latency' ? a.value : 0), 0);
-      const off =
-        !f.connections.has(id) || [l.a, l.b].some((v) => f.nodes.get(v).status !== 'running');
-      const idle = [l.a, l.b].every((v) => ['exit', 'idle'].includes(f.nodes.get(v).status));
-      const cls = idle
-        ? ''
-        : off
-          ? 'broken'
-          : faults.length
-            ? 'impaired'
-            : route.has(id)
-              ? 'active'
-              : '';
-      path.setAttribute('class', cls);
-      label.className = `wire-label ${cls}`;
-      const text =
-        off && !idle
-          ? '×'
-          : faults.length
-            ? faults[0].type === 'loss'
-              ? `${faults[0].value}%`
-              : L[faults[0].type]
-            : `${ms} ms`;
-      if (label.textContent !== text) label.textContent = text;
-      label.title = `${id} · ${ms} ms`;
-    }
-    let count = 0;
-    for (const e of f.flights) {
-      const wire = links.get(edge(e.node, e.peer));
-      if (!wire || !e.ms) continue;
-      const frac = (f.t - e.t) / e.ms;
-      const pt = wire.path.getPointAtLength((wire.l.a === e.node ? frac : 1 - frac) * wire.length);
-      const dot = packets.children[count++] || packets.appendChild(document.createElement('i'));
-      dot.className = e.frame.toLowerCase();
-      dot.style.left = pt.x / 9.6 + '%';
-      dot.style.top = pt.y / 3.75 + '%';
-    }
-    while (packets.childElementCount > count) packets.lastChild.remove();
-  };
+  return { draw, position };
 }
