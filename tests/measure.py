@@ -43,6 +43,10 @@ def graph(dense):
         nodes=[dict(id=n, x=100+i%5*160, y=50+i//5*90) for i, n in enumerate(names)], links=links)
 
 
+def percentile(values, q):
+    return sorted(values)[math.ceil(len(values) * q) - 1]
+
+
 def run(db, label, scenario, seconds, period):
     mesh = seconds == 785
     dense = seconds == 20
@@ -84,23 +88,28 @@ def run(db, label, scenario, seconds, period):
     sent = {e['id']: e['occurred'] for e in h.events(key, 'send')}
     dispatch = [e['t'] for e in h.events(key, 'dispatch')]
     error = median(abs(e['occurred'] - sent[e['id']] - e['ms']) for e in h.events(key, 'deliver'))
+    lag = [e['t']-e['occurred'] for e in h.events(key, 'deliver')]
     recent = list(sent.values())
     gaps = [b-a for a, b in zip(recent, recent[1:]) if b >= recent[-1] - 60000]
-    interval = median(gaps)
+    interval, p99, worst = median(gaps), percentile(gaps, .99), max(gaps)
     longest = max(b-a for a, b in zip(dispatch, dispatch[1:]))
     p95 = sorted(samples)[math.ceil(.95*len(samples))-1] if period else None
     print(label, dict(plan=info['planned'], instructed=len(dispatch), sent=len(sent), delivered=info['deliver'],
-          gap=interval, max_dispatch=longest, median_error=error, samples=len(samples), p95=p95,
+          gap=interval, p99=p99, max_gap=worst, max_dispatch=longest, median_error=error,
+          lag95=percentile(lag, .95), lagMax=max(lag), samples=len(samples), view95=p95,
           bytes=h.storage()['bytes'], replay=not dense), flush=True)
     h.db.close()
     assert info['status'] == 'stopped' and info.get('recordingError') is None
+    assert len(sent) >= .95 * max(seconds * 10, info['planned'])
     if dense:
-        assert len(sent) >= .95 * max(200, info['planned']) and longest <= 250 and p95 <= 100
+        assert longest <= 250 and p95 <= 100
     else:
         assert 95 <= interval <= 105 and error <= 2 and (not period or p95 <= 30)
+        assert percentile(lag, .95) <= 20 and max(lag) <= 100
+        assert p99 <= 110 and worst <= 250
         if not mesh:
             assert len(sent) == info['deliver']
-    return key, interval
+    return key, (interval, p99, worst)
 
 
 def two_cuts(db):
@@ -142,8 +151,9 @@ def main():
     b, quiet = run(db, 'mesh B', s, 785, None)
     with server(db) as api:
         data = api(f'compare?key={a}&key={b}', raw=True)
-        print('delta ms', abs(polled-quiet), 'comparison bytes', len(data))
-        assert abs(polled-quiet) <= 5 and len(data) <= 128000
+        delta = [abs(x-y) for x, y in zip(polled, quiet)]
+        print('delta median/p99/max ms', delta, 'comparison bytes', len(data))
+        assert delta[0] <= 5 and delta[1] <= 10 and delta[2] <= 100 and len(data) <= 128000
         assert all(len(r['series']) <= 500 for r in json.loads(data)['runs'])
 
 

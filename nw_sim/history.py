@@ -488,7 +488,7 @@ class History:
             rows = self.db.execute('''SELECT data FROM events INDEXED BY by_packet
                 WHERE run=? AND packet=? AND i<=? AND (visible=1 OR kind IN ('flight','served'))
                 ORDER BY i''', (key, packet, stop))
-            log = [json.loads(r[0]) for r in rows]
+            log = [unpack(r[0]) for r in rows]
         else:
             rows = self.db.execute('''SELECT data FROM events INDEXED BY visible_events
                 WHERE run=? AND i<=? AND visible=1 AND (? IS NULL OR flow IS NULL OR flow=?)

@@ -46,6 +46,7 @@ def scale(api, mode, control):
     print('30',len(s['links']),mode,'ready seconds',elapsed,'peak worker bytes',rss,'sent',summary['send'],
           'delivered',summary['deliver'],'left',left,flush=True)
     assert not left and summary['status']=='stopped' and summary['recordingError'] is None and summary['send']
+    assert summary['send'] >= .95 * max(20, summary['planned'])
     if not control:
         assert elapsed <= 2 and rss <= 750_000_000
 
@@ -67,7 +68,9 @@ def main():
         done = h.view(key)
         counts = [x['counts']['deliver'] for x in done['byFlow'].values()]
         print('A→B 10s',len(served),'flow arrivals',counts,'total',done['counts']['deliver'],flush=True)
-        assert 0 < len(served) <= 121 and all(counts) and sum(counts)==done['counts']['deliver']
+        arrivals = [e for e in h.events(key, 'deliver') if 0 <= e['occurred'] < 10000]
+        print('load arrivals', len(arrivals), flush=True)
+        assert 108 <= len(arrivals) <= len(served) <= 121 and all(counts) and sum(counts)==done['counts']['deliver']
         h.db.close()
         for mode in ('dv', 'ls'):
             scale(api, mode, False)
