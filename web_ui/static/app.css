@@ -100,12 +100,26 @@ main:not(.editing) .tools :is(#add,#connect,#layout,#undo,#counts) { display:non
 .graph { position:absolute; inset:8px 2% 54px; overflow:hidden; touch-action:none; user-select:none; cursor:grab; }
 .graph[data-tool=add] { cursor:crosshair; }
 .graph svg { width:100%; height:100%; }
-.graph line { stroke:#777; stroke-width:1.4; }
-.graph line.offline { stroke-dasharray:6 5; }
-.graph line.emphasis,.graph line.incident { stroke:var(--ink); stroke-width:3.5; }
-.graph line.incident { stroke-dasharray:4 3; }
+.graph line { stroke:#70879a; stroke-width:1.6; }
+.graph line.emphasis { stroke:var(--signal); stroke-width:3.5; }
+.graph line.planned { stroke-dasharray:12 3 2 3; }
+.graph line.offline { stroke:#7b8792; stroke-dasharray:6 6; }
+.graph line.offline.emphasis { stroke:var(--amber); }
+.graph line.incident { stroke:var(--amber); stroke-width:3.5; stroke-dasharray:10 4; }
+.graph line[data-fault=loss] { stroke-dasharray:1 7; stroke-linecap:round; }
+.graph line[data-fault=congestion] { stroke-width:5; stroke-dasharray:3 2; }
+.graph line:is([data-fault=cut],[data-fault=partition]) { stroke:var(--alarm); stroke-dasharray:9 9; }
+.graph line.selected,.graph line.hop { stroke:white; stroke-width:4; }
+.graph g:hover line[data-id]:not(.hit) { stroke:white; }
 .graph line.hit { stroke:transparent; stroke-width:24; cursor:pointer; }
-.graph path { stroke:var(--ink); stroke-width:2.5; fill:none; pointer-events:none; }
+.graph line.pulse { pointer-events:none; opacity:0; stroke:white; stroke-width:8; stroke-linecap:round; stroke-dasharray:6 110; }
+.graph:not(.monitor) .pulse,.following .pulse { display:none; }
+.graph path { stroke:var(--signal); stroke-width:3; stroke-linecap:round; stroke-linejoin:round; fill:none; pointer-events:none; }
+.graph line:is(.offline,.incident) ~ path { stroke:var(--amber); }
+.graph line.hop ~ path { stroke:white; }
+.following .node:not(.via,.stopped) { opacity:.62; }
+.following .node.via .pick strong { font-weight:750; }
+.following .node.via .pick[aria-pressed=true] { background:var(--ink); }
 .item { position:absolute; transform:translate(-50%,-50%); }
 .pick { display:grid; place-content:center; position:relative; padding:0; letter-spacing:0; }
 .node { --rim:#97acbe; --face:#344556; --light:#e6eff5; }
@@ -135,7 +149,22 @@ main:not(.editing) .tools :is(#add,#connect,#layout,#undo,#counts) { display:non
 .monitor .link .pick:focus-visible,.monitor .link .pick[aria-pressed=true],.dense .link .pick:focus-visible { opacity:1; width:auto; }
 .link .pick[aria-pressed=true] { background:var(--signal); color:#0d2424; }
 .link .pick[aria-pressed=true] small { color:inherit; }
-.fault { display:flex; gap:8px; align-items:center; white-space:nowrap; font-size:14px; font-weight:bold; background:white; position:absolute; left:calc(100% + 16px); bottom:calc(100% - 4px); }
+.fault { display:flex; gap:8px; align-items:center; white-space:nowrap; font-size:14px; font-weight:bold; color:var(--amber); background:var(--field); position:absolute; left:calc(100% + 16px); bottom:calc(100% - 4px); }
+.killed .fault,.link[data-fault=cut] .fault { color:var(--alarm); }
+.fault button { border-color:#766044; }
+.scheduled::before,.link:is([data-fault=cut],[data-fault=partition])::before {
+  content:''; position:absolute; pointer-events:none; z-index:1; border-radius:50%;
+  width:13px; height:13px; left:-9px; top:-6px; border:2px solid var(--amber);
+  background:linear-gradient(var(--amber) 0 0) 50% 24% / 2px 40% no-repeat,
+             linear-gradient(var(--amber) 0 0) 75% 53% / 36% 2px no-repeat,var(--field);
+}
+.monitor .link.scheduled::before { top:-8px; left:50%; transform:translateX(-50%); }
+.link:is([data-fault=cut],[data-fault=partition])::before {
+  left:50%; top:50%; transform:translate(-50%,-50%); border-color:var(--alarm);
+  background:linear-gradient(45deg,transparent 42%,var(--alarm) 43% 57%,transparent 58%),
+             linear-gradient(-45deg,transparent 42%,var(--alarm) 43% 57%,transparent 58%),var(--field);
+}
+.link:has(.pick[aria-pressed=true])::before { left:0; top:0; }
 .east .fault { left:auto; right:calc(100% + 16px); }
 .link .fault { bottom:calc(100% + 4px); left:50%; right:auto; transform:translateX(-50%); }
 #incidents { max-height:120px; overflow:auto; }
@@ -344,6 +373,10 @@ summary { cursor: pointer; }
   .node strong:empty { inset:12%; }
   .item .pick[aria-pressed=true] { outline-offset:2px; }
   .graph line.emphasis,.graph line.incident { stroke-width:2.5; }
+  .graph line.hop { stroke-width:3.5; }
+  .graph line.pulse { stroke-width:5; }
+  .graph path { stroke-width:2; }
+  .graph .item::before { scale:.78; }
   .graph .fault { display:none; }
   .graph .node .pick::before { position:absolute; content:''; inset:-7px; }
   .link .pick { font-size:11px; padding:0 2px; min-height:22px; }
@@ -474,7 +507,8 @@ summary { cursor: pointer; }
 .tracing :is(.traffic,#flowState,.tools,#incidents,#hint),body:has(main.tracing) :is(.navigation,#copy) { display:none; }
 #traceTitle { position:absolute; top:14px; left:var(--pad); right:var(--pad); gap:16px; }
 #untrace,#previousHop { margin-left:auto; }
-#hopNote { position:absolute; transform:translateX(-50%); border:1px solid; background:white; padding:10px 14px; pointer-events:none; }
+#hopNote { position:absolute; transform:translateX(-50%); border:1px solid #5f7583; background:var(--panel); padding:10px 14px; pointer-events:none; box-shadow:inset 3px 0 var(--signal),0 6px 18px #0006; color:#c5d3db; }
+#hopNote b { color:white; }
 #hopNote b { display:block; font-size:17px; }
 #journey .row { justify-content:start; }
 #nextHop:enabled,#steps [aria-current=true] i { background:var(--ink); color:white; }

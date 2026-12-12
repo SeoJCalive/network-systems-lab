@@ -43,11 +43,13 @@ export function topology(root, s, clear) {
   root.innerHTML = '<svg aria-hidden="true"></svg>';
   const svg = root.firstChild;
   let cx, cy, width, height, scale, neighborhood;
+  let lastLive;
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   function fit() {
     neighborhood = null;
     for (const item of items) {
       item.box.hidden = false;
-      if (item.line) item.line.style.display = item.hit.style.display = item.arrow.style.display = '';
+      if (item.line) item.line.parentNode.style.display = '';
     }
     const xs = s.nodes.map(n => n.x), ys = s.nodes.map(n => n.y);
     const bounds = (values, size, padding) => {
@@ -76,7 +78,7 @@ export function topology(root, s, clear) {
     neighborhood = id;
     for (const item of items) {
       item.box.hidden = !item.id.split(':').every(n => names.has(n));
-      if (item.line) item.line.style.display = item.hit.style.display = item.arrow.style.display = item.box.hidden ? 'none' : '';
+      if (item.line) item.line.parentNode.style.display = item.box.hidden ? 'none' : '';
     }
     position();
   }
@@ -120,14 +122,16 @@ export function topology(root, s, clear) {
     const id = edge(l.a, l.b);
     const line = document.createElementNS(svg.namespaceURI, 'line');
     line.dataset.id = id;
-    svg.append(line);
+    const pulse = document.createElementNS(svg.namespaceURI, 'line');
+    pulse.classList.add('pulse');
+    pulse.setAttribute('pathLength', '100');
+    const wire = document.createElementNS(svg.namespaceURI, 'g');
+    svg.append(wire);
     const hit = line.cloneNode();
     hit.classList.add('hit');
-    svg.append(hit);
     const arrow = document.createElementNS(svg.namespaceURI, 'path');
-    arrow.setAttribute('d', 'M-5 -5L2 0L-5 5');
-    svg.append(arrow);
-    Object.assign(item(id, 'link'), { line, hit, arrow, link: l });
+    wire.append(line, pulse, hit, arrow);
+    Object.assign(item(id, 'link'), { line, hit, arrow, pulse, link: l });
   }
   for (const n of s.nodes) item(n.id, 'node').point = n;
 
@@ -146,7 +150,7 @@ export function topology(root, s, clear) {
         y = (a.y + b.y) / 2;
         entry.center = {x,y};
         entry.angle = Math.atan2((b.y-a.y)*sy, (b.x-a.x)*sx)*180/Math.PI;
-        for (const line of [entry.line, entry.hit]) {
+        for (const line of [entry.line, entry.hit, entry.pulse]) {
           line.setAttribute('x1', (a.x-cx)*sx + root.clientWidth/2);
           line.setAttribute('y1', (a.y-cy)*sy + root.clientHeight/2);
           line.setAttribute('x2', (b.x-cx)*sx + root.clientWidth/2);
@@ -174,9 +178,11 @@ export function topology(root, s, clear) {
 
   function draw(frame, selection, faults, error, trace, canClear) {
     const flows = (s.flows || [{id:'F1',source:s.source,destination:s.sink}]).filter(f => !frame?.flow || f.id === frame.flow);
-    const route = new Map(), onPath = new Set();
-    function step(a,b) {
-      route.set(edge(a,b),a);
+    const route = new Map(), onPath = new Set(), detour = new Set();
+    function step(a,b,primary) {
+      const id = edge(a,b);
+      route.set(id,a);
+      if (primary && primary[primary.indexOf(a)+1] !== b) detour.add(id);
       onPath.add(a);
       onPath.add(b);
     }
@@ -185,12 +191,26 @@ export function topology(root, s, clear) {
     } else if (frame) for (const f of flows) {
       const source = frame.nodes.get(f.source);
       const path = source?.status === 'running' ? source.tables[f.id]?.path || [] : [];
-      for (let i=1; i<path.length; i++) step(path[i-1],path[i]);
+      const primary = source?.tables[f.id]?.paths?.[0];
+      for (let i=1; i<path.length; i++) step(path[i-1],path[i],primary);
     }
     root.classList.toggle('monitor', !!frame);
     root.classList.toggle('following', !!trace);
-    for (const { id, box, pick, text, info, line, arrow, link, fault } of items) {
+    const scheduled = frame ? [...frame.faults.values()].filter(f => f.requested == null && f.end == null) : s.faults || [];
+    // A brief echo of confirmed receipts, never a prediction of the next hop.
+    const receipts = new Map();
+    const live = frame?.summary.status === 'running' && !trace && !root.inert;
+    if (live && lastLive != null && !reducedMotion.matches) {
+      for (let i=frame.log.length-1; i>=0 && frame.log[i].t > lastLive; i--) {
+        const e = frame.log[i];
+        if (e.kind === 'receive' || e.kind === 'duplicate') receipts.set(edge(e.peer,e.node),e.peer);
+      }
+    }
+    lastLive = live ? frame.at : null;
+    for (const { id, box, pick, text, info, line, arrow, pulse, link, fault } of items) {
       const f = faults.find((a) => affects(a, id));
+      const planned = !f && scheduled.some(a => affects(a,id));
+      box.classList.toggle('scheduled',planned);
       pick.setAttribute('aria-pressed', Array.isArray(selection) ? selection.includes(id) : id === selection);
       if (link) {
         const open = frame?.connections.has(id);
@@ -198,8 +218,18 @@ export function topology(root, s, clear) {
         line.classList.toggle('offline', !!down);
         line.classList.toggle('emphasis', route.has(id));
         line.classList.toggle('incident', !!f);
+        line.classList.toggle('planned',planned);
+        line.classList.toggle('selected',selection === id);
+        line.classList.toggle('hop',!!trace && route.has(id) && (route.get(id) === link.a ? link.b : link.a) === selection);
+        line.dataset.fault = box.dataset.fault = f?.type || '';
         arrow.setAttribute('visibility',route.has(id) ? 'visible' : 'hidden');
-        arrow.setAttribute('d', route.get(id) === link.b ? 'M5 -5L-2 0L5 5' : 'M-5 -5L2 0L-5 5');
+        const sign = route.get(id) === link.b ? -1 : 1;
+        arrow.setAttribute('d', `M${-4*sign} -5L${2*sign} 0L${-4*sign} 5` +
+          (detour.has(id) ? `M${3*sign} -5L${9*sign} 0L${3*sign} 5` : ''));
+        if (receipts.has(id) && !box.hidden && !down) {
+          const offsets = receipts.get(id) === link.a ? [0,-94] : [-94,0];
+          pulse.animate({strokeDashoffset:offsets, opacity:[0,1,1,0]}, 340);
+        }
         text.textContent = `${link.ms} ms${link.capacity ? ' · '+link.capacity+'/초' : ''}`;
         info.textContent = frame ? (open ? 'TCP 연결됨' : 'TCP 미연결') : '';
         pick.setAttribute('aria-label', `${link.a} – ${link.b} · ${text.textContent} ${info.textContent}`);
