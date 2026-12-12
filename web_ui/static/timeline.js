@@ -65,7 +65,7 @@ export function overview(view, horizon, time, trace) {
   $('seek').firstChild.textContent = trace ? '선택 시점' : '실행 시간';
   $('scale').innerHTML = [0,.25,.5,.75,1].map(p => `<span>${+(p*horizon/1000).toFixed(2)}초</span>`).join('');
   const events = (trace ? trace.steps : view.log).filter(e => trace || ['deliver','route','applied','restore','pause','exit','send','drop'].includes(e.kind));
-  $('marks').innerHTML = events.slice(-40).map(e => `<i style="left:${e.t*100/slider.max}%"></i>`).join('');
+  $('marks').innerHTML = events.slice(-40).map(e => `<i data-kind="${e.kind}" style="left:${e.t*100/slider.max}%"></i>`).join('');
   const recent = events.slice(-3).map(e => `<button data-time="${e.t}">${seconds(e.t)}초　${e.id ? '#'+e.id : e.fault ? targetText(e.fault.target) : e.node} ${e.kind === 'route' ? '경로 변경' : e.kind === 'deliver' ? '도착' : e.kind === 'drop' ? '버림' : labels[e.kind]}</button>`).join('');
   if ($('recent').innerHTML !== recent) $('recent').innerHTML = recent || '아직 전송이나 경로 변경이 없습니다.';
 }
