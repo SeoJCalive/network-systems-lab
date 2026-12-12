@@ -1,0 +1,207 @@
+"""Run with python3 tests/guard.py python3 tests/workspace_ui.py (Playwright Chromium)."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from playwright.sync_api import sync_playwright, expect
+
+
+def exercise(page, url, output=None):
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    page.set_default_timeout(5000)
+    locate = page.locator
+    click = page.click
+
+    def capture(name):
+        assert not errors, errors
+        for width, height in [(400, 844), (1360, 880)]:
+            page.set_viewport_size(dict(width=width, height=height))
+            page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), name
+            if output:
+                folder = output / str(width)
+                folder.mkdir(exist_ok=True)
+                page.mouse.move(0, 0)
+                page.screenshot(path=folder / f'{name}.png', full_page=width == 400 and name in ('three-mode', 'editing', 'records'))
+
+    page.goto(url)
+    expect(locate('#run')).to_be_enabled()
+    capture('first-screen')
+    click('#records')
+    expect(locate('#recordsList')).to_contain_text('아직 실행 기록이 없습니다.')
+    click('#closeReview')
+    click('#new')
+    expect(locate('#run')).to_be_disabled()
+    click('#graph', position=dict(x=240, y=170))
+    click('#add')
+    click('#graph', position=dict(x=690, y=300))
+    click('#connect')
+    click('[data-id=N1]')
+    click('[data-id=N2]')
+    locate('#capacity').fill('12')
+    locate('#capacity').press('Tab')
+    capture('editing')
+    locate('#delay').fill('0')
+    expect(locate('#validation')).to_contain_text('지연')
+    locate('#delay').fill('30')
+    locate('#delay').press('Tab')
+    click('#faultPanel')
+    for kind in ['cut', 'loss', 'congestion', 'jitter', 'duplicate', 'reorder', 'oneway', 'latency']:
+        locate('#type').select_option(kind)
+        expect(locate('#inject')).to_be_enabled()
+    click('#configure')
+    click('#addFlow')
+    expect(locate('#pair')).to_contain_text('F2')
+    click('#removeFlow')
+    click('#partition')
+    click('[data-id=N1]')
+    expect(locate('#group input').first).to_be_checked()
+    click('#inject')
+    expect(locate('#plans')).to_contain_text('망 분할')
+    click('#example')
+    capture('examples')
+    click('[data-example=dual]')
+    capture('example-start')
+    # Replace the preset schedule with a fault injected directly on the map.
+    while locate('[data-remove]').count():
+        locate('[data-remove]').first.click()
+    click('#run')
+    expect(locate('#send')).to_be_enabled()
+    page.wait_for_function('document.querySelectorAll("#graph line.emphasis").length===4')
+    capture('running')
+    click('[data-id=R1]')
+    click('#faultPanel')
+    capture('inject')
+    click('#inject')
+    expect(locate('.stopped [data-id=R1]')).to_be_visible()
+    click('[data-id=Agent]')
+    expect(locate('#brief')).to_contain_text('R1B')
+    click('#send')
+    expect(locate('#packet')).to_contain_text('도착')
+    capture('run')
+    click('#packet button')
+    expect(locate('#steps button')).to_have_count(5)
+    click('#nextHop')
+    expect(locate('#steps [aria-current=true] b')).to_have_text('Agent')
+    capture('hop1')
+    click('#nextHop')
+    expect(locate('#graph [aria-pressed=true] small')).to_have_text('R1B')
+    expect(locate('#steps [aria-current=true] b')).to_have_text('R1B')
+    expect(locate('#send')).not_to_be_visible()
+    expect(locate('#inject')).not_to_be_visible()
+    capture('trace')
+    click('#untrace')
+    expect(locate('#send')).to_be_enabled()
+    click('.fault button:visible')
+    expect(locate('.stopped')).to_have_count(0)
+    click('#draft')
+    expect(locate('#run')).to_have_text('중지 후 새로 실행')
+    click('#draft')
+    expect(locate('#send')).to_be_enabled()
+    click('#run')
+    expect(locate('#run')).to_have_text('실행')
+    expect(locate('#run')).to_be_enabled()
+    click('#copy')
+    expect(locate('#plans')).to_contain_text('일시 정지')
+    click('#configure')
+    locate('#mode').select_option('dv')
+    click('#run')
+    expect(locate('#send')).to_be_enabled()
+    expect(locate('#packet')).to_contain_text('도착', timeout=9000)
+    expect(locate('.stopped')).to_have_count(0)
+    click('#run')
+    expect(locate('#run')).to_have_text('실행')
+    expect(locate('#run')).to_be_enabled()
+    click('#records')
+    boxes = locate('.record input')
+    boxes.nth(1).check()
+    boxes.first.check()
+    capture('records')
+    click('#compare')
+    expect(locate('#matched')).to_have_attribute('aria-busy', 'false')
+    capture('compare')
+    click('#change')
+    expect(locate('#matched')).to_have_attribute('aria-busy', 'false')
+    times = locate('.maps [data-at]').evaluate_all('buttons => buttons.map(b => Number(b.dataset.at))')
+    assert len(times) == 2
+    locate('.maps [data-open]').first.click()
+    expect(locate('#status')).to_contain_text('읽기 전용')
+    assert int(locate('#moment').input_value()) == times[0]
+    click('[data-id=Agent]')
+    expect(locate('#faultPanel')).not_to_be_visible()
+    capture('replay')
+    click('#return')
+    capture('back')
+    if not locate('#modes').is_visible():
+        click('#configure')
+    click('#modes')
+    click('#startTrials')
+    expect(locate('#comparison:visible .maps .graph')).to_have_count(3, timeout=35000)
+    expect(locate('#matched')).to_have_attribute('aria-busy', 'false')
+    capture('three-mode')
+    click('#closeReview')
+    net = json.loads(Path('scenarios/triangle.json').read_text())
+    net.update(nodes=[dict(id=f'N{i}', x=80+i%6*157, y=40+i//6*72) for i in range(30)],
+               links=[dict(a=f'N{i}', b=f'N{i+j}', ms=10) for i in range(30)
+                      for j in [1, 6] if i+j < 30 and (j == 6 or i%6 < 5)], source='N0', sink='N29')
+    locate('#networkFile').set_input_files(dict(name='grid.json', mimeType='application/json', buffer=json.dumps(net).encode()))
+    expect(locate('#counts')).to_contain_text('노드 30')
+    capture('30-node')
+    click('[data-id=N15]')
+    click('#near')
+    expect(locate('#graph .node:visible')).to_have_count(5)
+    click('#mapFit')
+    expect(locate('#graph .node:visible')).to_have_count(30)
+    page.set_viewport_size(dict(width=400, height=844))
+    click('#new')
+    expect(locate('#run')).to_be_disabled()
+    click('#example')
+    click('[data-example=triangle]')
+    click('.pick[data-id=A]')
+    click('#faultPanel')
+    locate('#type').select_option('down')
+    click('#inject')
+    expect(locate('#plans')).to_contain_text('강제 종료')
+    click('#new')
+    click('#example')
+    click('[data-example=triangle]')
+    click('#run')
+    expect(locate('#send')).to_be_enabled()
+    click('#partition')
+    click('[data-id=S]')
+    click('#inject')
+    expect(locate('#incidents')).to_contain_text('망 분할')
+    click('#incidents button')
+    expect(locate('#incidents')).to_be_empty()
+    click('#draft')
+    click('[data-id=A]')
+    locate('#name').fill('Relay')
+    locate('#name').press('Enter')
+    click('#run')
+    expect(locate('#send')).to_be_enabled()
+    expect(locate('[data-id=Relay]')).to_be_visible()
+    click('#run')
+    expect(locate('#run')).to_have_text('실행')
+    assert not errors, errors
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as playwright:
+        server = subprocess.Popen([sys.executable, '-m', 'web_ui.server', '--web-port', '0', '--database',
+                                   str(Path(tmp) / 'ui.sqlite3')], stdout=subprocess.PIPE, text=True)
+        try:
+            browser = playwright.chromium.launch(args=['--disable-gpu', '--disable-dev-shm-usage'])
+            page = browser.new_page(viewport=dict(width=1360, height=880), locale='ko-KR')
+            try:
+                exercise(page, server.stdout.readline().strip(), Path(sys.argv[1]) if len(sys.argv)>1 else None)
+            except Exception:
+                print(page.locator('body').inner_text()[:900])
+                raise
+            finally:
+                browser.close()
+        finally:
+            server.terminate()
+            server.wait(timeout=8)
