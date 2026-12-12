@@ -31,7 +31,16 @@ def group(s, key, low, high):
 
 
 def validate(s):
-    fields(s, 'version seed duration interval timeout source sink nodes links faults')
+    require(isinstance(s, dict), '망 설정을 확인하세요.')
+    options = ('remember', 'sends', 'routing')
+    fields(s, 'version seed duration interval timeout source sink nodes links faults ' +
+           ' '.join(k for k in options if k in s))
+    require(type(s.get('remember', True)) is bool and s.get('routing', 'dv') in MODES, '망 설정을 확인하세요.')
+    if 'sends' in s:
+        for item in group(s, 'sends', 0, 100000):
+            fields(item, 'at count')
+            number(item, 'at', 0, (s['duration'] or 2**31) - 1 if type(s['duration']) is int else 2**31 - 1)
+            number(item, 'count', 1, 20)
     number(s, 'version', 1, 1)
     number(s, 'seed', 0, 2**31 - 1)
     if s['duration'] is not None:
@@ -54,7 +63,8 @@ def validate(s):
 
     pair(s['source'], s['sink'])
     for link in group(s, 'links', 0, 60):
-        fields(link, 'a b ms')
+        fields(link, 'a b ms control' if isinstance(link, dict) and 'control' in link else 'a b ms')
+        require(type(link.get('control', False)) is bool, 'control: expected boolean')
         pair(link['a'], link['b'])
         key = edge(link['a'], link['b'])
         require(key not in edges, f'Duplicate link {key}')
@@ -108,6 +118,8 @@ def profiles(s, name, faults):
         if name not in (a, b):
             continue
         p = dict(ms=link['ms'], cut=False, loss=0, ack=0, service=0)
+        if link.get('control'):
+            p['control'] = True
         key = edge(a, b)
         for f in faults:
             t, kind = f['target'], f['type']

@@ -4,6 +4,7 @@ import json
 import os
 import random
 import socket
+import sqlite3
 import sys
 import time
 from collections import defaultdict
@@ -28,7 +29,11 @@ class Node:
         self.tasks = set()
         self.rng = random.Random(f"{self.s['seed']}:{name}")
         self.queue = defaultdict(list)
-        self.seen = set()
+        path = os.path.join(config['directory'], name + '.sqlite') if self.s.get('remember', True) else ':memory:'
+        self.seen = sqlite3.connect(path, isolation_level=None)
+        self.seen.execute('PRAGMA journal_mode=WAL')
+        self.seen.execute('PRAGMA synchronous=NORMAL')
+        self.seen.execute('CREATE TABLE IF NOT EXISTS seen (id INTEGER PRIMARY KEY)')
         self.pending = {}
         self.router = Router(name, self.s, config['mode'], self.advertise, self.emit)
 
@@ -41,8 +46,12 @@ class Node:
         send(self.control, dict(kind=kind, **data))
 
     def advertise(self, peer, message):
-        send(self.streams[peer], message)
-        self.emit('control', peer=peer, message=message)
+        if self.profiles[peer].get('control'):
+            self.transport(peer, message)
+        else:
+            send(self.streams[peer], message)
+        if message['kind'] != 'hello':
+            self.emit('control', peer=peer, message=message)
 
     def refresh(self):
         now = time.monotonic()
@@ -112,10 +121,17 @@ class Node:
             await asyncio.sleep(.12)
 
     async def heartbeat(self):
+        tick = 0
         while True:
             self.refresh()
-            for writer in self.streams.values():
-                send(writer, dict(kind='hello'))
+            tick += 1
+            for peer in self.streams:
+                self.advertise(peer, dict(kind='hello'))
+                if tick % 4 == 0 and self.profiles[peer].get('control'):
+                    if self.router.offer:
+                        self.advertise(peer, self.router.offer)
+                    for message in self.router.database.values():
+                        self.advertise(peer, message)
             await asyncio.sleep(.15)
 
     def release(self, peer, queue, now):
@@ -130,7 +146,9 @@ class Node:
     def transport(self, peer, msg):
         stream = self.streams.get(peer)
         p = self.profiles[peer]
-        info = dict(peer=peer, id=msg['id'], frame=msg['kind'])
+        info = dict(peer=peer, frame=msg['kind'])
+        if 'id' in msg:
+            info['id'] = msg['id']
         if stream is None:
             self.emit('drop', **info, reason='closed')
             return
@@ -143,7 +161,7 @@ class Node:
             return
         ready = (queue[-1][0] if queue else now) + p['service'] / 1000
         if ready > now:
-            queue.append((ready, dict(id=msg['id'], frame=msg['kind'])))
+            queue.append((ready, dict(id=msg.get('id'), frame=msg['kind'])))
             self.emit('queue', peer=peer, slots=[item for _, item in queue])
             asyncio.get_running_loop().call_later(ready - now, self.release, peer, queue, ready)
         delay = ready - now + p['ms'] / 1000
@@ -151,9 +169,9 @@ class Node:
 
         def transmit():
             if self.streams.get(peer) is not stream:
-                self.emit('drop', **info, reason='closed')
+                self.emit('drop', **info, reason='closed', inFlight=True)
             elif self.rng.randrange(100) < p['ack' if msg['kind'] == 'ACK' else 'loss']:
-                self.emit('drop', **info, reason='loss')
+                self.emit('drop', **info, reason='loss', inFlight=True)
             else:
                 send(stream, msg)
                 self.emit('tx', **info)
@@ -167,8 +185,7 @@ class Node:
             if seq in self.pending and peer in self.pending[seq][1]:
                 self.pending[seq][0].set()
             return
-        duplicate = seq in self.seen
-        self.seen.add(seq)
+        duplicate = not self.seen.execute('INSERT OR IGNORE INTO seen VALUES (?)', (seq,)).rowcount
         self.emit('duplicate' if duplicate else 'receive', id=seq, peer=peer)
         self.transport(peer, dict(kind='ACK', id=seq))
         if duplicate:
@@ -216,7 +233,9 @@ class Node:
 
     async def run(self, listener, commands):
         async with await asyncio.start_server(self.connection, sock=listener):
-            self.emit('ready', pid=os.getpid(), port=self.ports[self.name])
+            recent = [r[0] for r in self.seen.execute('SELECT id FROM seen ORDER BY id DESC LIMIT 40')]
+            self.emit('ready', pid=os.getpid(), port=self.ports[self.name], seen=recent[::-1],
+                      processed=self.seen.execute('SELECT count(*) FROM seen').fetchone()[0])
             self.task(self.heartbeat())
             for peer in self.profiles:
                 if self.name < peer:

@@ -8,3 +8,9 @@ htmlcov/
 node_modules/
 .DS_Store
 .sisyphus/run-continuation/
+*.sqlite*
+*.db
+*.db-*
+*.trace.json
+trace.json
+*.network.json

@@ -8,10 +8,13 @@ import signal
 import socket
 import subprocess
 import sys
+import sqlite3
+import tempfile
 import time
 from collections import Counter
 from copy import deepcopy
 
+from .history import DEFAULT_DB, History, totals
 from .scenario import MODES, PRESETS, number, profiles, require, validate, validate_fault
 from .worker import send
 
@@ -19,7 +22,7 @@ LOCAL = '127.0.0.1'
 
 
 class Run:
-    def __init__(self, scenario, mode):
+    def __init__(self, scenario, mode, history=None, batch=None):
         require(mode in MODES, 'Unknown routing mode')
         self.scenario = deepcopy(validate(scenario))
         self.mode = mode
@@ -41,14 +44,18 @@ class Run:
         self.sequence = 0
         self.repeat = None
         self.next_send = 0
-        self.events = []
+        self.history = history or History()
+        self.batch = batch
+        self.recording_error = None
+        self.wake = asyncio.Event()
+        self.inflight = Counter()
+        self.waiting = set()
+        self.drain_seconds = 2
         self.start = None
         self.end = None
         self.stop = asyncio.Event()
         self.status = 'starting'
-        self.counts = Counter()
-        self.delivered = set()
-        self.total_ms = 0
+        self.events = self.history.create(self.scenario, dict(key=self.key, mode=mode, status='starting', elapsed=0), batch)
         for fault in self.scenario['faults']:
             self.schedule(fault)
 
@@ -59,25 +66,38 @@ class Run:
         return max(0, int((time.monotonic() - self.start) * 1000)) if self.start else 0
 
     def log(self, node, kind, **details):
-        if kind == 'deliver':
-            if details['id'] in self.delivered:
+        seq = details.get('id')
+        if seq is not None:
+            if kind in ('dispatch', 'receive') and node != self.scenario['sink']:
+                self.waiting.add((node, seq))
+            elif kind == 'settled':
+                self.waiting.discard((node, seq))
+            # Receipts may reach the controller before tx on a different management socket.
+            if kind in ('flight', 'receive', 'duplicate', 'ack') or kind == 'drop' and details.get('inFlight'):
+                if kind in ('flight', 'drop'):
+                    frame = (node, details['peer'], details['frame'], seq)
+                else:
+                    frame = (details['peer'], node, 'ACK' if kind == 'ack' else 'DATA', seq)
+                self.inflight[frame] += 1 if kind == 'flight' else -1
+                if not self.inflight[frame]:
+                    del self.inflight[frame]
+        if self.recording_error is not None:
+            return
+        try:
+            if kind == 'deliver' and self.history.db.execute(
+                    "SELECT 1 FROM events WHERE run=? AND packet=? AND kind='deliver'", (self.key, seq)).fetchone():
                 kind = 'redelivery'
-            else:
-                self.delivered.add(details['id'])
-                self.total_ms += details['ms']
-        self.counts[kind] += 1
-        self.events.append(dict(t=self.elapsed, node=node, kind=kind, **details))
-        if len(self.events) >= 120000:
-            self.status = 'limit'
+            self.events.append(dict(t=self.elapsed, node=node, kind=kind, **details))
+        except sqlite3.Error as exc:
+            self.recording_error = self.elapsed
+            print(f'{self.key}: recording stopped at {self.elapsed} ms: {exc}', file=sys.stderr)
             self.stop.set()
 
     def summary(self):
-        counts = {k: self.counts[k] for k in ('send', 'deliver', 'ack', 'retry', 'duplicate',
-                                              'exhausted', 'drop', 'control', 'redelivery')}
-        mean = round(self.total_ms / len(self.delivered), 1) if self.delivered else None
         faults = [dict(f, applied=f['fid'] in self.applied) for f in self.manual.values()]
         return dict(key=self.key, mode=self.mode, status=self.status, elapsed=self.elapsed,
-                    latency=mean, controller=os.getpid(), faults=faults, repeat=self.repeat, **counts)
+                    controller=os.getpid(), faults=faults, repeat=self.repeat, batch=self.batch,
+                    recordingError=self.recording_error, **totals(self.events.state))
 
     async def collect(self, name, reader):
         try:
@@ -109,7 +129,8 @@ class Run:
                 raise
         self.processes[name] = proc
         self.channels[name] = writer, asyncio.create_task(self.collect(name, reader))
-        send(writer, dict(scenario=self.scenario | {'faults': []}, token=self.token, ports=self.ports,
+        send(writer, dict(scenario=self.scenario | {'faults': [], 'sends': []}, token=self.token, ports=self.ports,
+                          directory=self.directory,
                           key=self.key, mode=self.mode, profiles=profiles(self.scenario, name, self.active)))
 
     async def terminate(self, name):
@@ -123,22 +144,26 @@ class Run:
         self.ready.discard(name)
         self.configured.pop(name, None)
         self.log(name, 'exit', pid=proc.pid, code=proc.returncode)
+        self.waiting = {item for item in self.waiting if item[0] != name}
 
     def source_ready(self):
         src = self.scenario['source']
         return src in self.ready and src in self.channels and src not in self.paused and src not in self.manual
 
     def send_packets(self, count=1, interval=None):
-        require(self.status == 'running' and self.source_ready(), '출발 노드가 실행 중이 아닙니다.')
+        require(self.status == 'running' and not self.stop.is_set() and self.source_ready(), '출발 노드가 실행 중이 아닙니다.')
         number({'count': count}, 'count', 1, 20)
         if interval is not None:
             number({'interval': interval}, 'interval', 100, 10000)
             require(count == 1, 'Expected a single packet per interval')
             self.repeat = interval
             self.next_send = self.elapsed + interval
+            self.log('', 'repeat', interval=interval)
+            self.wake.set()
         writer = self.channels[self.scenario['source']][0]
         for _ in range(count):
             self.sequence += 1
+            self.log(self.scenario['source'], 'dispatch', id=self.sequence)
             send(writer, dict(key=self.key, packet=self.sequence))
 
     def identify(self, fault):
@@ -149,6 +174,7 @@ class Run:
         entry = self.identify(fault)
         self.scheduled.append(entry)
         self.log('', 'plan', fault=entry)
+        self.wake.set()
 
     def inject(self, fault):
         require(self.status == 'running' and isinstance(fault, dict), 'No live run')
@@ -167,6 +193,7 @@ class Run:
         target = self.target_key(fault['target'])
         require(target not in self.manual, '먼저 이 대상의 장애를 해제하세요.')
         self.manual[target] = self.identify(fault)
+        self.wake.set()
 
     @staticmethod
     def target_key(target):
@@ -178,7 +205,8 @@ class Run:
     def clear(self, target):
         target = self.target_key(target)
         require(target in self.manual, '해제할 장애가 없습니다.')
-        del self.manual[target]
+        self.log('', 'release', fault=self.manual.pop(target))
+        self.wake.set()
 
     def endpoints(self, f):
         target = f['target']
@@ -239,8 +267,34 @@ class Run:
         self.confirm_changes()
         self.active = active
 
+    def due(self, previous, now):
+        active, deadlines = [], []
+        for f in self.scheduled:
+            start = f['at']
+            stop = start + f['duration']
+            if now < start:
+                deadlines.append(start)
+            elif now < stop:
+                deadlines.append(stop)
+                active.append(f)
+            elif previous < start:
+                self.log('', 'missed', fault=f)
+        return active + list(self.manual.values()), deadlines
+
+    async def drain(self):
+        self.status = 'draining'
+        self.repeat = None
+        self.log('', 'drain')
+        deadline = time.monotonic() + self.drain_seconds
+        while (self.inflight or self.waiting) and time.monotonic() < deadline:
+            await asyncio.sleep(.005)
+        remaining = {seq for _, seq in self.waiting} | {frame[-1] for frame in self.inflight}
+        self.log('', 'drained', remaining=sorted(remaining))
+
     async def execute(self):
         name = ''
+        directory = tempfile.TemporaryDirectory()
+        self.directory = directory.name
         try:
             with contextlib.ExitStack() as stack:
                 listeners = {n['id']: stack.enter_context(socket.create_server((LOCAL, 0)))
@@ -259,30 +313,49 @@ class Run:
             self.start = time.monotonic()
             self.status = 'running'
             end = self.scenario['duration']
-            if end is not None:  # Timed v1 scenarios also request periodic traffic.
+            sends = sorted(self.scenario.get('sends', []), key=lambda item: -item['at'])
+            if end is not None and 'sends' not in self.scenario:
                 self.repeat = self.scenario['interval']
                 self.next_send = 160
             previous = -1
             while not self.stop.is_set():
+                self.wake.clear()
                 now = self.elapsed
-                for f in self.scheduled:
-                    if previous < f['at'] and f['at'] + f['duration'] <= now:
-                        self.log('', 'missed', fault=f)
+                active, deadlines = self.due(previous, now)
                 previous = now
-                if end is not None and now >= end:
-                    break
+                if end is not None:
+                    if now >= end:
+                        break
+                    deadlines.append(end)
                 for name, proc in self.processes.items():
                     if proc.poll() is not None:
                         raise RuntimeError(f'{name} exited unexpectedly: {proc.returncode}')
-                active = [f for f in self.scheduled if f['at'] <= now < f['at'] + f['duration']]
-                active.extend(self.manual.values())
                 if active != self.active:
                     await self.apply(active)
-                if self.repeat and now >= self.next_send:
+                if self.stop.is_set():
+                    break
+                while sends and now >= sends[-1]['at']:
+                    item = sends.pop()
                     if self.source_ready():
-                        self.send_packets()
-                    self.next_send = now + self.repeat
-                await asyncio.sleep(.01)
+                        self.send_packets(item['count'])
+                    else:
+                        self.log('', 'skipped', **item)
+                if sends:
+                    deadlines.append(sends[-1]['at'])
+                if self.repeat:
+                    if now >= self.next_send:
+                        if self.source_ready():
+                            self.send_packets()
+                        self.next_send = now + self.repeat
+                    deadlines.append(self.next_send)
+                # Absolute monotonic deadlines, with an independent process-health watchdog.
+                timeout = self.start + min([now + 40, *deadlines]) / 1000 - time.monotonic()
+                if timeout > 0:
+                    try:
+                        await asyncio.wait_for(self.wake.wait(), timeout)
+                    except asyncio.TimeoutError:
+                        pass
+            await self.drain()
         except Exception as exc:
             self.log(name if self.start is None else '', 'error', startup=self.start is None, error=str(exc))
             self.status = 'error'
@@ -291,23 +364,32 @@ class Run:
             self.repeat = None
             self.manual.clear()
             await asyncio.gather(*(self.terminate(n) for n in list(self.processes)))
-            if self.status in ('starting', 'running'):
+            directory.cleanup()
+            if self.status != 'error':
                 self.status = 'stopped' if self.stop.is_set() else 'finished'
+            try:
+                self.history.finish(self.summary())
+            except sqlite3.Error as exc:
+                self.recording_error = self.elapsed
+                print(f'{self.key}: final summary failed: {exc}', file=sys.stderr)
 
 
 class Lab:
     """One group at a time, with logs for the current experiment or comparison."""
-    def __init__(self):
+    def __init__(self, path=DEFAULT_DB):
+        self.history = History(path)
         self.runs = []
         self.task = None
         self.comparing = False
 
-    def start(self, scenario, mode):
+    def start(self, scenario, mode, repetitions=1):
         require(not self.task or self.task.done(), '실행 중인 망을 먼저 중지하세요.')
         if mode == 'compare':
             require(validate(scenario)['duration'] is not None, 'Comparison needs a duration')
         modes = MODES if mode == 'compare' else (mode,)
-        self.runs = [Run(scenario, m) for m in modes]
+        number({'repetitions': repetitions}, 'repetitions', 1, 10 if mode == 'compare' else 1)
+        group = secrets.token_hex(8) if mode == 'compare' else None
+        self.runs = [Run(scenario, m, self.history, group) for m in modes * repetitions]
         self.comparing = mode == 'compare'
         self.task = asyncio.create_task(self.sequence())
 
@@ -315,6 +397,7 @@ class Lab:
         for run in self.runs:
             if run.stop.is_set():
                 run.status = 'skipped'
+                self.history.finish(run.summary())
             else:
                 await run.execute()
 
@@ -322,4 +405,5 @@ class Lab:
         if self.task:
             for run in self.runs:
                 run.stop.set()
+                run.wake.set()
             await self.task
