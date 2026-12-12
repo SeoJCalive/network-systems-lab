@@ -1,0 +1,62 @@
+{
+  "name": "직선 중계",
+  "description": "마지막 홉에서 ACK만 손실",
+  "scenario": {
+    "version": 1,
+    "seed": 42,
+    "duration": null,
+    "interval": 380,
+    "timeout": 620,
+    "source": "Host",
+    "sink": "Monitor",
+    "nodes": [
+      {
+        "id": "Host",
+        "x": 100,
+        "y": 180
+      },
+      {
+        "id": "R1",
+        "x": 350,
+        "y": 180
+      },
+      {
+        "id": "R2",
+        "x": 610,
+        "y": 180
+      },
+      {
+        "id": "Monitor",
+        "x": 860,
+        "y": 180
+      }
+    ],
+    "links": [
+      {
+        "a": "Host",
+        "b": "R1",
+        "ms": 100
+      },
+      {
+        "a": "R1",
+        "b": "R2",
+        "ms": 120
+      },
+      {
+        "a": "R2",
+        "b": "Monitor",
+        "ms": 100
+      }
+    ],
+    "faults": [
+      {
+        "type": "loss",
+        "target": "Monitor:R2",
+        "ackOnly": true,
+        "value": 100,
+        "at": 1000,
+        "duration": 2400
+      }
+    ]
+  }
+}

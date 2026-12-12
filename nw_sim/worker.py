@@ -9,7 +9,8 @@ import sys
 import time
 from collections import defaultdict
 
-from .protocol import Router
+from .routing import ROUTERS
+from .faults import FAULTS
 
 
 def send(writer, obj):
@@ -35,7 +36,11 @@ class Node:
         self.seen.execute('PRAGMA synchronous=NORMAL')
         self.seen.execute('CREATE TABLE IF NOT EXISTS seen (id INTEGER PRIMARY KEY)')
         self.pending = {}
-        self.router = Router(name, self.s, config['mode'], self.advertise, self.emit)
+        self.generation = config['generation']
+        self.peers = {}
+        self.attempt = 0
+        self.advertising = set()
+        self.router = ROUTERS[config['mode']](name, self.s, self.advertise, self.emit)
 
     def task(self, coroutine):
         task = asyncio.create_task(coroutine)
@@ -43,11 +48,17 @@ class Node:
         task.add_done_callback(self.tasks.discard)
 
     def emit(self, kind, **data):
-        send(self.control, dict(kind=kind, **data))
+        data.setdefault('stamp', time.monotonic())
+        send(self.control, dict(kind=kind, generation=self.generation, **data))
 
     def advertise(self, peer, message):
         if self.profiles[peer].get('control'):
-            self.transport(peer, message)
+            token = (peer, self.streams[peer], message.get('seq')) if 'origin' in message else None
+            if token:
+                if token in self.advertising:
+                    return
+                self.advertising.add(token)
+            self.transport(peer, message, token)
         else:
             send(self.streams[peer], message)
         if message['kind'] != 'hello':
@@ -74,7 +85,7 @@ class Node:
         peer = None
         try:
             if expected:
-                send(writer, dict(token=self.token, name=self.name))
+                send(writer, dict(token=self.token, name=self.name, generation=self.generation))
             hello = json.loads(await asyncio.wait_for(reader.readline(), 2))
             if not isinstance(hello, dict) or hello.get('token') != self.token:
                 return
@@ -84,7 +95,8 @@ class Node:
             if expected and peer != expected:
                 return
             if not expected:
-                send(writer, dict(token=self.token, name=self.name))
+                send(writer, dict(token=self.token, name=self.name, generation=self.generation))
+            self.peers[peer] = hello['generation']
             self.streams[peer] = writer
             self.last[peer] = time.monotonic()
             self.emit('open', peer=peer, local=writer.get_extra_info('sockname')[1],
@@ -93,14 +105,15 @@ class Node:
             while raw := await reader.readline():
                 if self.streams.get(peer) is not writer:
                     break
+                stamp = time.monotonic()
                 msg = json.loads(raw)
-                self.last[peer] = time.monotonic()
+                self.last[peer] = stamp
                 if peer not in self.router.costs:
                     self.refresh()
                 if msg['kind'] == 'hello':
                     continue
                 if msg['kind'] in ('DATA', 'ACK'):
-                    self.receive(peer, msg)
+                    self.receive(peer, msg, stamp)
                 else:
                     self.router.receive(peer, msg)
         except (OSError, asyncio.TimeoutError, ValueError):
@@ -125,12 +138,14 @@ class Node:
         while True:
             self.refresh()
             tick += 1
-            for peer in self.streams:
+            # Interleave full refreshes across neighbors. Changes still flood immediately.
+            peers = sorted(self.streams)
+            for peer in peers:
                 self.advertise(peer, dict(kind='hello'))
-                if tick % 4 == 0 and self.profiles[peer].get('control'):
-                    if self.router.offer:
-                        self.advertise(peer, self.router.offer)
-                    for message in self.router.database.values():
+            if peers:
+                peer = peers[tick % len(peers)]
+                if self.profiles[peer].get('control'):
+                    for message in self.router.refresh():
                         self.advertise(peer, message)
             await asyncio.sleep(.15)
 
@@ -143,21 +158,25 @@ class Node:
             queue.pop(0)
         self.emit('queue', peer=peer, slots=[item for _, item in queue])
 
-    def transport(self, peer, msg):
+    def transport(self, peer, msg, token=None):
         stream = self.streams.get(peer)
         p = self.profiles[peer]
         info = dict(peer=peer, frame=msg['kind'])
         if 'id' in msg:
-            info['id'] = msg['id']
+            info.update(id=msg['id'], hop=msg['hop'])
+        def dropped(reason, **details):
+            if token:
+                self.advertising.discard(token)
+            self.emit('drop', **info, reason=reason, **details)
         if stream is None:
-            self.emit('drop', **info, reason='closed')
+            dropped('closed')
             return
         now = time.monotonic()
         queue = self.queue[peer]
         if queue:
             self.release(peer, queue, now)
         if len(queue) >= 4:
-            self.emit('drop', **info, reason='overflow')
+            dropped('overflow')
             return
         ready = (queue[-1][0] if queue else now) + p['service'] / 1000
         if ready > now:
@@ -168,39 +187,45 @@ class Node:
         self.emit('flight', **info, ms=round(delay * 1000))
 
         def transmit():
+            if token:
+                self.advertising.discard(token)
             if self.streams.get(peer) is not stream:
-                self.emit('drop', **info, reason='closed', inFlight=True)
+                dropped('closed', inFlight=True)
             elif self.rng.randrange(100) < p['ack' if msg['kind'] == 'ACK' else 'loss']:
-                self.emit('drop', **info, reason='loss', inFlight=True)
+                dropped('loss', inFlight=True)
             else:
                 send(stream, msg)
                 self.emit('tx', **info)
 
+        for kind, fault in p.get('effects', ()):
+            transmit = FAULTS[kind].transmit(self, peer, msg, fault, transmit)
+
         asyncio.get_running_loop().call_later(delay, transmit)
 
-    def receive(self, peer, msg):
+    def receive(self, peer, msg, stamp):
         seq = msg['id']
         if msg['kind'] == 'ACK':
-            self.emit('ack', id=seq, peer=peer)
-            if seq in self.pending and peer in self.pending[seq][1]:
+            self.emit('ack', id=seq, peer=peer, hop=msg['hop'], stamp=stamp)
+            if seq in self.pending and tuple(msg['hop']) in self.pending[seq][1]:
                 self.pending[seq][0].set()
             return
         duplicate = not self.seen.execute('INSERT OR IGNORE INTO seen VALUES (?)', (seq,)).rowcount
-        self.emit('duplicate' if duplicate else 'receive', id=seq, peer=peer)
-        self.transport(peer, dict(kind='ACK', id=seq))
+        self.emit('duplicate' if duplicate else 'receive', id=seq, peer=peer, hop=msg['hop'], stamp=stamp)
+        self.transport(peer, dict(kind='ACK', id=seq, hop=msg['hop']))
         if duplicate:
             return
         msg['path'].append(self.name)
         if self.name == self.s['sink']:
             self.emit('deliver', id=seq, path=msg['path'],
-                      ms=round((time.monotonic() - msg['sent']) * 1000))
+                      stamp=stamp, ms=round((stamp - msg['sent']) * 1000))
         else:
             self.task(self.forward(msg))
 
     async def forward(self, msg):
         seq = msg['id']
         ack, attempted = asyncio.Event(), set()
-        self.pending[seq] = (ack, attempted)
+        hops = set()
+        self.pending[seq] = (ack, hops)
         previous = None
         try:
             for attempt in range(4):
@@ -213,7 +238,10 @@ class Node:
                     attempted.add(peer)
                 self.emit('pending', id=seq, peer=peer, attempt=attempt, peers=sorted(attempted))
                 if peer:
-                    self.transport(peer, msg)
+                    self.attempt += 1
+                    hop = (self.name, self.generation, peer, self.peers[peer], self.attempt)
+                    hops.add(hop)
+                    self.transport(peer, dict(msg, hop=hop))
                 else:
                     self.emit('drop', id=seq, reason='no route')
                 try:
@@ -228,8 +256,9 @@ class Node:
 
     def originate(self, seq):
         self.seen.execute('INSERT INTO seen VALUES (?)', (seq,))
-        self.emit('send', id=seq)
-        self.task(self.forward(dict(kind='DATA', id=seq, sent=time.monotonic(), path=[self.name])))
+        stamp = time.monotonic()
+        self.emit('send', id=seq, stamp=stamp)
+        self.task(self.forward(dict(kind='DATA', id=seq, sent=stamp, path=[self.name])))
 
     async def run(self, listener, commands):
         async with await asyncio.start_server(self.connection, sock=listener):
@@ -246,6 +275,9 @@ class Node:
                     continue
                 if 'packet' in cmd and self.name == self.s['source']:
                     self.originate(cmd['packet'])
+                if 'observe' in cmd:
+                    peer = cmd['observe']
+                    self.emit('signal', peer=peer, pauseId=cmd['pauseId'], seenAt=self.last.get(peer))
                 if 'profiles' in cmd:
                     self.profiles = cmd['profiles']
                     for peer in list(self.streams):

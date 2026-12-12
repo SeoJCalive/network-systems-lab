@@ -3,8 +3,11 @@ import json
 import re
 from pathlib import Path
 
+from .faults import FAULTS
+from .routing import ROUTERS
+
 PRESETS = Path(__file__).resolve().parents[1] / 'scenarios'
-MODES = ('fixed', 'dv', 'ls')
+MODES = tuple(ROUTERS)
 
 
 def edge(a, b):
@@ -44,7 +47,7 @@ def validate(s):
     number(s, 'version', 1, 1)
     number(s, 'seed', 0, 2**31 - 1)
     if s['duration'] is not None:
-        number(s, 'duration', 1000, 120000)
+        number(s, 'duration', 1000, 3600000)
     number(s, 'interval', 100, 10000)
     number(s, 'timeout', 50, 20000)
     nodes, edges = set(), set()
@@ -81,9 +84,11 @@ def validate_fault(s, f, *, timed=False):
     keys = 'type target'
     if timed:
         keys += ' at duration'
-    if kind in ('loss', 'latency', 'congestion'):
+    require(isinstance(kind, str) and kind in FAULTS, 'Unknown fault type')
+    rule = FAULTS[kind]
+    if rule.maximum:
         keys += ' value'
-    if kind == 'loss' and 'ackOnly' in f:
+    if rule.ack and 'ackOnly' in f:
         keys += ' ackOnly'
         require(type(f['ackOnly']) is bool, 'ackOnly: expected boolean')
     fields(f, keys)
@@ -92,22 +97,33 @@ def validate_fault(s, f, *, timed=False):
         number(f, 'at', 0, end - 1)
         number(f, 'duration', 1, end - f['at'])
     if 'value' in f:
-        number(f, 'value', 1, 100 if kind == 'loss' else 2000)
+        number(f, 'value', 1, rule.maximum)
     t = f['target']
     nodes = {n['id'] for n in s['nodes']}
     if kind == 'partition':
         group(f, 'target', 1, len(nodes) - 1)
         require(all(isinstance(n, str) and n in nodes for n in t) and len(set(t)) == len(t),
                 'Expected a subset of distinct nodes')
-    elif kind in ('pause', 'down'):
+    elif rule.target == 'node':
         require(isinstance(t, str) and t in nodes, 'Unknown process')
     else:
-        require(kind in ('cut', 'loss', 'latency', 'congestion'), 'Unknown fault type')
+
         require(any(t == edge(l['a'], l['b']) for l in s['links']), 'Expected sorted link id (A:B)')
 
 
 def load(path):
     return validate(json.loads(Path(path).read_text(encoding='utf-8')))
+
+
+def examples(directory=PRESETS / 'examples'):
+    entries = {}
+    for file in sorted(directory.glob('*.json')):
+        doc = json.loads(file.read_text(encoding='utf-8'))
+        require(isinstance(doc, dict) and isinstance(doc.get('name'), str) and doc['name'].strip()
+                and isinstance(doc.get('description', ''), str), '예제 이름을 확인하세요.')
+        entries[file.stem] = dict(name=doc['name'], description=doc.get('description', ''),
+                                  scenario=validate(doc.get('scenario')))
+    return entries
 
 
 def profiles(s, name, faults):
@@ -120,21 +136,13 @@ def profiles(s, name, faults):
         p = dict(ms=link['ms'], cut=False, loss=0, ack=0, service=0)
         if link.get('control'):
             p['control'] = True
-        key = edge(a, b)
         for f in faults:
-            t, kind = f['target'], f['type']
-            if kind == 'partition':
-                p['cut'] |= (a in t) != (b in t)
-            elif t == key:
-                if kind == 'cut':
-                    p['cut'] = True
-                elif kind == 'latency':
-                    p['ms'] += f['value']
-                elif kind == 'congestion':
-                    p['service'] = max(p['service'], f['value'])
-                elif kind == 'loss':
-                    p['ack'] = max(p['ack'], f['value'])
-                    if not f.get('ackOnly'):
-                        p['loss'] = max(p['loss'], f['value'])
+            rule = FAULTS[f['type']]
+            if not rule.touches(f['target'], a, b):
+                continue
+            if rule.apply:
+                rule.apply(p, f)
+            if rule.transmit:
+                p.setdefault('effects', []).append((f['type'], f))
         result[b if a == name else a] = p
     return result

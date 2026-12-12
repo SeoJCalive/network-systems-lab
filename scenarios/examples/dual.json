@@ -1,0 +1,102 @@
+{
+  "name": "원본 이중 경로",
+  "description": "R1 정지와 링크 단절",
+  "scenario": {
+    "version": 1,
+    "seed": 42,
+    "duration": null,
+    "interval": 380,
+    "timeout": 620,
+    "source": "Host",
+    "sink": "Monitor",
+    "nodes": [
+      {
+        "id": "Host",
+        "x": 70,
+        "y": 185
+      },
+      {
+        "id": "Agent",
+        "x": 255,
+        "y": 185
+      },
+      {
+        "id": "R1",
+        "x": 445,
+        "y": 70
+      },
+      {
+        "id": "R2",
+        "x": 665,
+        "y": 70
+      },
+      {
+        "id": "R1B",
+        "x": 445,
+        "y": 300
+      },
+      {
+        "id": "R2B",
+        "x": 665,
+        "y": 300
+      },
+      {
+        "id": "Monitor",
+        "x": 885,
+        "y": 185
+      }
+    ],
+    "links": [
+      {
+        "a": "Host",
+        "b": "Agent",
+        "ms": 80
+      },
+      {
+        "a": "Agent",
+        "b": "R1",
+        "ms": 110
+      },
+      {
+        "a": "R1",
+        "b": "R2",
+        "ms": 90
+      },
+      {
+        "a": "R2",
+        "b": "Monitor",
+        "ms": 110
+      },
+      {
+        "a": "Agent",
+        "b": "R1B",
+        "ms": 150
+      },
+      {
+        "a": "R1B",
+        "b": "R2B",
+        "ms": 130
+      },
+      {
+        "a": "R2B",
+        "b": "Monitor",
+        "ms": 160
+      }
+    ],
+    "faults": [
+      {
+        "type": "pause",
+        "target": "R1",
+        "at": 2000,
+        "duration": 2500
+      },
+      {
+        "type": "cut",
+        "target": "R1:R2",
+        "at": 6000,
+        "duration": 2000
+      }
+    ],
+    "routing": "fixed"
+  }
+}
