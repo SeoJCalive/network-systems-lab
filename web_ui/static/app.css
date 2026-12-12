@@ -291,6 +291,63 @@ summary { cursor: pointer; }
   #plot b { font-size:10px; }
   #latency b { top:-22px; }
 }
+#manage { padding-block:8px; }
+#manage summary { width:fit-content; margin-left:auto; }
+#manage[open] summary { margin-bottom:14px; }
+#listing .actions { justify-content:flex-end; }
+#choice { margin-right:auto; }
+#confirmation { padding:12px; border:1px solid; position:sticky; top:0; background:white; z-index:2; }
+.record { grid-template-columns:78px 2fr 1fr 1fr minmax(210px,auto); min-height:82px; }
+.record:has(:checked) { background:#eee; }
+.record small { display:block; }
+.record label { padding:10px 5px; cursor:pointer; }
+.record details[open] { max-width:210px; }
+.record details summary { padding:6px; }
+#comparison .actions { justify-content:start; gap:18px; }
+#anchor { font-size:16px; font-weight:bold; }
+.conditions { padding-block:10px; font-size:14px; }
+.together { padding:16px 0; gap:32px; font-size:17px; }
+.together label { flex:1; min-width:180px; font-size:13px; }
+.together input { flex:1; min-width:60px; }
+.maps { margin:0 calc(-1 * var(--pad)); display:grid; grid-template-columns:repeat(var(--columns),minmax(0,1fr)); border-block:1px solid; }
+.maps section { min-width:0; padding:16px var(--pad); }
+.maps section + section { border-left:1px solid; }
+.mini { position:relative; height:clamp(200px,32dvh,420px); margin:8px calc(-1 * var(--pad)); }
+.mini .graph { inset:0 3%; cursor:default; }
+.mini .node .pick { width:34px; height:34px; min-height:0; }
+.mini .terminal .pick { height:26px; }
+.mini .node small { font-size:14px; }
+.mini .fault { display:none; }
+.paths { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; border-top:var(--rule); padding:11px 0; min-height:58px; }
+.paths b { font-size:16px; }
+.paths span { font-size:13px; }
+#matched[aria-busy=true] .maps { visibility:hidden; }
+.delta { padding:18px 0; font-size:18px; }
+.allMetrics>summary { font-weight:bold; padding:11px 0; border-top:1px solid; }
+@media(max-width:900px) {
+  .record { grid-template-columns:68px 1fr 1fr; gap:5px; padding:10px 0; }
+  .record>div:first-of-type { grid-column:2/-1; }
+  .record>div:nth-of-type(2) { grid-column:2; }
+  .record>.row { grid-column:2/-1; }
+  #comparison .actions { gap:6px; padding:6px 0; font-size:12px; }
+  .conditions { font-size:12px; padding:4px 0; }
+  .together { gap:5px; padding:6px 0; justify-content:space-between; }
+  .together label { order:3; flex-basis:100%; }
+  .maps { grid-template-columns:1fr; }
+  .maps section { padding:6px var(--pad); }
+  .maps section + section { border:0; border-top:1px solid; }
+  .maps h2,#anchor { font-size:15px; }
+  .mini { height:143px; margin-block:0; }
+  .mini .node .pick { width:21px; height:21px; }
+  .mini .terminal .pick { height:17px; }
+  .mini .node small { font-size:11px; }
+  .mini .graph { inset:0 2%; }
+  .paths,.paths b,.paths span,.maps .row { font-size:12px; min-height:0; padding-block:2px; }
+  .delta { font-size:14px; padding-block:7px; }
+  #content :is(td,th) { padding:5px 3px; font-size:12px; }
+  #content .chart { margin:28px 12px; }
+  #content .chart span { right:auto; top:-24px; }
+}
 #history { padding:0; }
 #seek,#summaryLine,#journey,#logPanel { padding:16px var(--pad); border-bottom:var(--rule); }
 #history #seek { gap:25px; justify-content:start; }

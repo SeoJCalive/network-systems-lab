@@ -2,6 +2,8 @@ import { states, seconds, pathText, targetText, faultText } from './copy.js';
 
 const $ = (id) => document.getElementById(id);
 import { modes, catalog } from './copy.js';
+import { topology } from './map.js';
+import { observe, activeFaults } from './trace.js';
 const ms = (value, fallback = '없음') => value == null ? fallback : `${+value.toFixed(2)} ms`;
 const when = (r) => new Date(r.created * 1000).toLocaleString('ko-KR', { hour12: false });
 const fault = (f) => `${targetText(f.target)} · ${faultText(f)}`;
@@ -50,13 +52,14 @@ export function download(name, data) {
 const size = (bytes) => bytes == null ? '기록 없음' : bytes < 1048576 ? `${Math.ceil(bytes / 1024)} KiB` : `${(bytes / 1048576).toFixed(1)} MiB`;
 
 function record(r) {
-  return `<div class="record"><input type="checkbox" aria-label="${when(r)} 비교 선택" value="${r.key}">
+  return `<div class="record"><label><input type="checkbox" aria-label="${when(r)} 비교 선택" value="${r.key}"><b></b></label>
     <div><b>${r.flowCount > 1 ? '흐름 '+r.flowCount : r.source+' → '+r.sink} · ${modes[r.mode]} · ${catalog.reliability[r.reliability]}</b><small>${when(r)}</small>${r.recordingError != null ? `기록 중단 ${seconds(r.recordingError)}초` : ''}</div>
     <div>노드 ${r.nodes} · 링크 ${r.links}<small>${states[r.status]} · ${seconds(r.elapsed)}초</small></div>
     <div>도착 ${r.deliver ?? '—'} / ${r.send ?? '—'}<small>평균 지연 ${ms(r.latency, '—')}</small></div>
-    <div>약 ${size(r.size)}<small>${r.elapsed ? `${size(r.size * 60000 / r.elapsed)}/분 · ` : ''}재전송 ${r.retry ?? '—'} · 버림 ${r.drop ?? '—'}</small></div>
-    <div class="row"><button data-open="${r.key}">기록 열기</button><button data-copy="${r.key}">조건 복사</button>
-      <button data-export="${r.key}">내보내기</button><button data-delete="${r.key}" ${['starting','running','draining'].includes(r.status) ? 'disabled' : ''}>삭제</button></div></div>`;
+    <div class="row"><button data-open="${r.key}">지도 열기 ›</button><details><summary>더보기</summary>
+      <div class="row"><button data-copy="${r.key}">조건 복사</button><button data-export="${r.key}">내보내기</button>
+      <button data-delete="${r.key}" ${['starting','running','draining'].includes(r.status) ? 'disabled' : ''}>삭제</button>
+      <small>약 ${size(r.size)}${r.elapsed ? ` · ${size(r.size * 60000 / r.elapsed)}/분` : ''} · 재전송 ${r.retry ?? '—'} · 버림 ${r.drop ?? '—'}</small></div></details></div></div>`;
 }
 
 function table(rows) {
@@ -155,9 +158,82 @@ function trials({ runs, spread, faults, flowSpread, flow, axis }) {
       <span>첫 도착 ${faults.length ? recovery(r) : '측정 불가'}</span></div>`).join('')}</div>`;
 }
 
+function comparisonMaps(api, data, batch) {
+  const aligned = !!data.faults.length;
+  const labels = data.axis === 'reliability' ? catalog.reliability : modes;
+  const root = $('matched');
+  let maps = [], token = 0, timer;
+  function release() {
+    token++;
+    clearTimeout(timer);
+    maps.forEach(m => m.disconnect());
+  }
+  function round(start) {
+    release();
+    const runs = batch ? data.runs.slice(start,start+3) : data.runs;
+    const low = Math.max(...runs.map(r => r.domain[0]));
+    const high = Math.min(...runs.map(r => r.domain[1]));
+    const times = [...new Set(runs.flatMap(r => r.changes.map(e => e.received-r.zero)).filter(t => t>=low && t<=high))].sort((a,b) => a-b);
+    const changes = batch ? [] : differences(runs).map(row => row[0]);
+    const gaps = field => {
+      if (runs.some(r => r[field] == null || r.overlap || (aligned && r.affected.length !== 1))) return '';
+      const diff = Math.abs(runs[0][field]-runs[1][field]);
+      return diff ? `${runs[0][field]<runs[1][field]?'기준':'상대'}이 ${ms(diff)} 먼저` : '차이 없음';
+    };
+    const metric = aligned ? 'recovery' : 'firstArrival';
+    const delta = batch ? '회차별 측정값' : [aligned && gaps('route') && `경로 변경 · ${gaps('route')}`,gaps(metric) && `첫 도착 · ${gaps(metric)}`].filter(Boolean).join('　　 ') || '같은 기준으로 잴 수 있는 값이 없습니다.';
+    const amount = new Set(runs.map(r => r.send)).size > 1;
+    root.innerHTML = `<div class="conditions">${changes.length ? '다른 조건 · '+changes.join(', ') : batch ? '같은 망에서 방식만 변경' : '시작 조건 동일'}${amount ? '　/　실제 전송량 다름' : ''}</div>
+      <div class="row together"><b>함께 보기　<output id="relative"></output></b>
+      <label><span>${+seconds(low)}초</span><input type="range" id="aligned" min="${low}" max="${high}" step="1" aria-label="공통 시각"><span>${+seconds(high)}초</span></label><button id="change">다음 변화 ›</button></div>
+      <div class="maps" style="--columns:${runs.length}">${runs.map((r,i) => `<section>
+        <div class="row spread"><h2>${batch ? '' : i?'상대　':'기준　'}${labels[r.variant]}</h2><button data-open="${r.key}">기록 열기 ›</button></div>
+        <div class="mini"><div class="graph" inert></div></div><div class="paths"></div>
+        <div class="row spread">${aligned ? '장애 후 보낸 패킷 중 첫 도착' : '첫 도착'}<b>${r.arrival?'#'+r.arrival+'　':''}${aligned ? recovery(r) : ms(r.firstArrival)}</b></div>
+        </section>`).join('')}</div><div class="row spread delta"><strong>${delta}</strong><button data-copy="${runs[0].key}">첫 기록 조건 복사</button></div>`;
+    const sections = [...root.querySelectorAll('section')];
+    maps = sections.map((section,i) => topology(section.querySelector('.graph'),runs[i].scenario));
+    const slider = $('aligned');
+    function move(time) {
+      const id = ++token;
+      slider.value = time;
+      $('relative').textContent = `${time>0?'+':''}${seconds(time)}초`;
+      $('change').disabled = !times.length;
+      $('change').textContent = times.some(t => t>time) ? '다음 변화 ›' : '처음 변화로';
+      clearTimeout(timer);
+      root.setAttribute('aria-busy',true);
+      timer = setTimeout(async () => {
+        try {
+          const frames = await Promise.all(runs.map(r => api(`view?key=${r.key}&at=${time+r.zero}&limit=1&flow=${data.flow||''}`)));
+          if (id !== token) return;
+          sections.forEach((section,i) => {
+            const r = runs[i], view = observe(frames[i].view);
+            maps[i].draw(view,null,activeFaults(view),view.error);
+            const paths = Object.entries(view.byFlow).filter(([fid]) => !data.flow || fid===data.flow).map(([fid,f]) => {
+              const n = view.nodes.get(f.source);
+              return `${fid} · ${n.status==='running' ? pathText(n.tables[fid]?.path || []) : states[n.status]}`;
+            });
+            section.querySelector('.paths').innerHTML = `<b>${paths.join('<br>')}</b>${aligned ? `<span>경로 변경　${r.affected.length ? change(r,'route') : '영향 없음'}</span>` : ''}`;
+            section.querySelector('[data-open]').dataset.at = view.at;
+          });
+          root.setAttribute('aria-busy',false);
+        } catch(e) { if (id===token) $('reviewError').textContent = e.message; }
+      },45);
+    }
+    slider.oninput = () => move(+slider.value);
+    $('change').onclick = () => move(times.find(t => t>+slider.value) ?? times[0]);
+    const first = times.find(t => t>0 && runs.some(r => r.changes.some(e => e.received-r.zero===t && e.path.length)));
+    move(first ?? Math.min(high,Math.max(low,0)));
+  }
+  round(0);
+  if ($('round')) $('round').onchange = e => round(+e.target.value);
+  return release;
+}
+
 export function review(api, open, copy, scope) {
   const content = $('content'), listing = $('listing'), comparison = $('comparison');
   const chosen = new Set();
+  let releaseMaps;
   let query, offset, version = 0, resultTitle, scroll = 0;
   const error = (e) => { $('reviewError').textContent = e.message; };
   function show(page, title = '') {
@@ -171,7 +247,7 @@ export function review(api, open, copy, scope) {
     $('confirmation').hidden = true;
     $('reviewTitle').textContent = title;
     $('reviewError').textContent = '';
-    for (const button of document.querySelectorAll('nav button')) button.setAttribute('aria-pressed', button.id === page);
+    for (const id of ['workbench','records','results']) $(id).setAttribute('aria-pressed',id===page);
     window.scrollTo(0, main.hidden ? 0 : scroll);
     return ++version;
   }
@@ -189,13 +265,13 @@ export function review(api, open, copy, scope) {
       offset = page;
       const { records, storage, busy } = await api(`history?offset=${page}`);
       if (ticket !== version) return;
-      listing.innerHTML = `<div class="row actions"><b>기록 저장 공간 ${size(storage.bytes)}</b>
-        <button id="import">기록 가져오기</button><span id="choice"></span>
-        <button id="compare">선택 비교</button><button id="removeRecords">선택 삭제</button></div>
+      listing.innerHTML = `<div class="row actions"><b id="choice"></b><button id="resetChoices">선택 해제</button><button id="compare">두 지도 비교 ›</button></div>
+        <details id="manage"><summary>기록 관리 · ${size(storage.bytes)}</summary>
+        <div class="row"><button id="import">기록 가져오기</button><button id="removeRecords">선택 삭제</button></div>
         <div class="row retention"><label><input type="checkbox" id="retain" ${storage.days || storage.mib ? 'checked' : ''}> 자동 정리</label>
           <label>보존 기간 <input type="number" id="days" min="1" placeholder="제한 없음" value="${storage.days ?? ''}"> 일</label>
           <label>기록 용량 <input type="number" id="mib" min="1" placeholder="제한 없음" value="${storage.mib ?? ''}"> MiB</label>
-          <button id="saveRetention">저장</button><small>기간이나 추정 용량을 넘으면 오래된 종료 기록부터 삭제합니다.</small></div>
+          <button id="saveRetention">저장</button><small>기간이나 추정 용량을 넘으면 오래된 종료 기록부터 삭제합니다.</small></div></details>
         ${busy ? '<p>실행 중에는 끝난 기록만 삭제할 수 있습니다. 파일 공간은 실행이 끝나면 회수합니다.</p>' : ''}
         <div id="recordsList">${records.map((r, i) => (r.batch && records[i - 1]?.batch !== r.batch
           ? `<div class="group"><button data-batch="${r.batch}">세 방식 결과 보기</button></div>` : '') + record(r)).join('') || '아직 실행 기록이 없습니다.'}</div>
@@ -212,9 +288,11 @@ export function review(api, open, copy, scope) {
   function select() {
     for (const box of content.querySelectorAll('.record input')) {
       box.checked = chosen.has(box.value);
+      box.nextElementSibling.textContent = box.checked ? ['기준','상대'][[...chosen].indexOf(box.value)] || '선택' : '';
 
     }
-    $('choice').textContent = chosen.size ? `${chosen.size}개 선택` : '두 기록을 선택하면 비교할 수 있습니다.';
+    $('choice').textContent = ['기준으로 삼을 기록을 고르세요.','비교할 상대를 고르세요.','기준과 상대를 선택했습니다.'][chosen.size] || `${chosen.size}개 선택 · 비교는 두 개만 가능합니다.`;
+    $('resetChoices').disabled = !chosen.size;
     $('removeRecords').disabled = !chosen.size;
     $('compare').disabled = $('import').disabled || chosen.size !== 2;
 
@@ -222,6 +300,7 @@ export function review(api, open, copy, scope) {
   async function compare(params, index = 0, selected, full = false) {
     const ticket = show('results', '실행 비교');
     resultTitle = null;
+    releaseMaps?.();
     comparison.textContent = '기록을 비교하는 중…';
     query = params;
     try {
@@ -242,9 +321,13 @@ export function review(api, open, copy, scope) {
       }).join('')}</select></label>` : '';
       comparison.innerHTML = `<div class="row actions"><button id="list">다른 기록 선택</button>${filter}
         ${!batch && data.faults.length ? `<label><input type="checkbox" id="full" ${full?'checked':''}>실행 전체 시간</label>` : ''}${data.faults.length ?
-        `<label>기준 장애 <select id="anchor">${data.faults.map((f, i) => `<option value="${i}" ${i === index ? 'selected' : ''}>${i + 1}. ${fault(f)}</option>`).join('')}</select></label>` : '공통 장애 없음'}</div>
+        `<label>기준 장애 <select id="anchor">${data.faults.map((f, i) => `<option value="${i}" ${i === index ? 'selected' : ''}>${i + 1}. ${fault(f)}</option>`).join('')}</select></label> ${data.runs.every(r=>r.installed)?'최초 적용':'장애 적용'} = 0초` : '공통 장애 없음 · 실행 시작 = 0초'}
+        ${batch && data.runs.length>3 ? `<select id="round" aria-label="회차">${data.runs.map((r,i) => i%3?'':`<option value="${i}">${i/3+1}회차</option>`).join('')}</select>`:''}</div>
+        <div id="matched"></div><details class="allMetrics"><summary>전체 지표와 조건 차이</summary>
         ${batch ? trials(data) : pair(data.runs, data.faults.length)}
+        </details>
         <p class="note">초당 도착 수는 전송 중인 시간만 계산합니다. 최종 도착 수에는 전송 중단 후 도착한 패킷도 포함합니다. 같은 조건에서도 실행마다 결과가 달라질 수 있습니다.</p>`;
+      releaseMaps = comparisonMaps(api,data,batch);
     } catch (e) {
       if (ticket === version) { comparison.innerHTML = '<button id="list">기록 다시 선택</button>'; error(e); }
     }
@@ -276,6 +359,7 @@ export function review(api, open, copy, scope) {
   };
   content.onclick = async ({ target }) => {
     const d = target.dataset;
+    if (target.id === 'resetChoices') { chosen.clear(); select(); return; }
     if (target.id === 'cancelDelete') { $('confirmation').hidden = true; return; }
     if (d.delete || target.id === 'removeRecords' || target.id === 'saveRetention') {
       const saving = target.id === 'saveRetention';
