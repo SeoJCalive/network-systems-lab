@@ -14,7 +14,7 @@ import time
 from collections import Counter
 from copy import deepcopy
 
-from .history import DEFAULT_DB, History, totals
+from .history import DEFAULT_DB, History, totals, used_bytes
 from .scenario import MODES, PRESETS, flows, number, profiles, require, validate, validate_fault
 from .worker import send
 from .faults import FAULTS
@@ -49,6 +49,8 @@ class Run:
         self.history = history or History()
         self.batch = batch
         self.recording_error = None
+        self.limit = None if self.scenario['duration'] else self.scenario.get('limitMiB', 1024) * 1024**2
+        self.limited = False
         self.saved = 0
         self.wake = asyncio.Event()
         self.inflight = Counter()
@@ -93,11 +95,15 @@ class Run:
                     self.inflight[frame] += 1 if kind == 'flight' else -1
                     if not self.inflight[frame]:
                         del self.inflight[frame]
-        if self.recording_error is not None:
+        if self.recording_error is not None or self.limited:
             return
         try:
             with self.history.batch():
                 self.events.append(dict(t=received, node=node, kind=kind, **details))
+                if self.limit and len(self.events) % 32 == 0 and self.events.measure() >= self.limit:
+                    self.limited = True
+                    self.stop.set()
+                    self.wake.set()
         except sqlite3.Error as exc:
             self.failed(exc)
         else:
@@ -405,6 +411,9 @@ class Run:
 
     async def execute(self):
         name = ''
+        # Comparison runs are constructed together but occupy pages sequentially.
+        if self.batch:
+            self.events.base = used_bytes(self.history.db)
         directory = tempfile.TemporaryDirectory()
         self.directory = directory.name
         try:
@@ -471,9 +480,9 @@ class Run:
             await asyncio.gather(*(self.terminate(n) for n in list(self.processes)))
             directory.cleanup()
             if self.status != 'error':
-                self.status = 'stopped' if self.stop.is_set() else 'finished'
+                self.status = 'limit' if self.limited else 'stopped' if self.stop.is_set() else 'finished'
             try:
-                self.history.finish(self.summary(), self.events.size)
+                self.history.finish(self.summary(), self.events.measure())
             except sqlite3.Error as exc:
                 self.failed(exc)
 

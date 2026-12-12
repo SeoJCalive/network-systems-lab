@@ -25,7 +25,7 @@ def supervise(cmd):
     # Adopt even setsid workers if the test process dies.
     if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0):  # PR_SET_CHILD_SUBREAPER
         raise RuntimeError('subreaper unavailable')
-    with tempfile.TemporaryDirectory(dir=Path.home()) as home:
+    with tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR') or Path.home()) as home:
         real = Path.home() / '.local/share/network-systems-lab'
         def fingerprint():
             return [(p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in sorted(real.glob('history.sqlite3*'))]

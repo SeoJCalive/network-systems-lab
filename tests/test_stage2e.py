@@ -1,6 +1,6 @@
 import json
 import unittest
-from unittest.mock import patch
+from web_ui.server import API
 
 from nw_sim.compare import compare, conditions, measure
 from nw_sim.history import History, totals
@@ -57,3 +57,27 @@ class Comparison(unittest.TestCase):
                 self.assertEqual((r['recovery'], r['arrival'], r['route']), (191, 2, 10))
                 self.assertEqual(r['byFlow']['F2']['recovery'], 21 if key == 'both' else None)
                 self.assertEqual(r['byFlow']['F2']['route'], 2 if key == 'both' else None)
+
+
+class Storage(unittest.IsolatedAsyncioTestCase):
+    async def test_delete_while_active_and_limit(self):
+        api = API(':memory:')
+        self.addAsyncCleanup(api.lab.close)
+        h = api.lab.history
+        old = Run(triangle(), 'dv', h)
+        old.status = 'finished'
+        h.finish(old.summary())
+        api.lab.start(dict(triangle(), duration=None, limitMiB=1, faults=[]), 'ls')
+        run, = api.lab.runs
+        await api.request('/api/delete', {}, dict(keys=[old.key]))
+        self.assertEqual([x['key'] for x in h.records()], [run.key])
+        with self.assertRaises(ValueError):
+            await api.request('/api/delete', {}, dict(keys=[run.key]))
+        with h.batch():
+            for i in range(10000):
+                run.log('S', 'tx', id=i+1, flow='F1', frame='DATA', peer='A')
+        await api.lab.task
+        self.assertEqual(run.status, 'limit')
+        self.assertLess(len(run.events), 10000)
+        self.assertEqual(h.view(run.key)['links']['A:S']['S']['DATA'], len(run.events))
+        self.assertFalse(h.db.execute('SELECT 1 FROM events WHERE run=?', (old.key,)).fetchone())

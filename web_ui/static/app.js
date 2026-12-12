@@ -155,6 +155,7 @@ function load(scenario, routing = scenario.routing || 'dv') {
   $('end').value = s.duration ? s.duration / 1000 : '';
   $('mode').value = mode = routing;
   $('timeout').value = s.timeout;
+  $('limitMiB').value = s.limitMiB ?? 1024;
   $('interval').value = s.interval;
   $('delivery').value = 'single';
   rebuild();
@@ -208,6 +209,7 @@ function select(id) {
 
 function validation() {
   if (!$('timeout').validity.valid) return 'ACK 대기: 50~20,000 ms';
+  if (!s.duration && !$('limitMiB').validity.valid) return '기록 한도: 1~16,384 MiB';
   if (!$('seed').validity.valid) return '시드: 0~2147483647';
   if (!$('end').validity.valid) return '종료: 1~3,600초 또는 빈칸';
   if (s.duration && s.duration < lastPlan()) return '마지막 일정보다 늦게 종료하세요.';
@@ -254,7 +256,7 @@ $('networkFile').onchange = async (e) => {
   } catch (error) { notice('망 파일을 확인하세요. ' + error.message); }
 };
 $('save').onclick = () => download(`${s.source}-${s.sink}.network.json`, { ...s, routing: mode });
-for (const id of ['seed', 'remember', 'end', 'control', 'capacity', 'slots']) {
+for (const id of ['seed', 'remember', 'end', 'control', 'capacity', 'slots', 'limitMiB']) {
   $(id).oninput = render;
   $(id).onchange = () => {
     if (!$(id).validity.valid) return;
@@ -264,7 +266,7 @@ for (const id of ['seed', 'remember', 'end', 'control', 'capacity', 'slots']) {
       if ($(id).value) link(selected)[id] = +$(id).value;
       else delete link(selected)[id];
     }
-    if (id === 'seed') s.seed = +$(id).value;
+    if (id === 'seed' || id === 'limitMiB') s[id] = +$(id).value;
     if (id === 'control') link(selected).control = $(id).value === 'all';
     if (id === 'remember') s.remember = $(id).value === 'keep';
     render();
@@ -562,6 +564,8 @@ function render() {
   $('copy').hidden = busy || !frame;
   $('modes').hidden = frozen || !!draft;
   $('modes').disabled = !!validation();
+  $('manualLimit').hidden = !!s.duration;
+  $('limitMiB').disabled = frozen;
   $('save').disabled = frozen || !!validation();
   $('auto').textContent = !s.flows && s.duration && !s.sends ? `자동 전송 · ${s.interval} ms마다` : '';
   for (const id of [...flowInputs, 'editFlow']) $(id).disabled = frozen;

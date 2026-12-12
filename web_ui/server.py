@@ -44,12 +44,12 @@ class API:
                     history.prune()
                 return dict(keys=keys)
             if path in ('/api/delete', '/api/retention'):
-                require(not busy, '실행을 마친 뒤 기록을 정리하세요.')
                 if path == '/api/delete':
-                    history.delete(body.get('keys'))
+                    history.delete(body.get('keys'), defer=busy)
                 else:
+                    require(not busy, '실행을 마친 뒤 보존 기준을 변경하세요.')
                     history.retention(body.get('days'), body.get('mib'))
-                if any(not history.db.execute('SELECT 1 FROM runs WHERE key=?', (r.key,)).fetchone() for r in lab.runs):
+                if not busy and any(not history.db.execute('SELECT 1 FROM runs WHERE key=?', (r.key,)).fetchone() for r in lab.runs):
                     lab.runs = []
                 return dict(ok=True)
             if path in ('/api/start', '/api/relaunch'):
@@ -98,6 +98,8 @@ class API:
             live = current.summary() if current and key in (None, current.key) else None
             result = dict(busy=busy, group=lab.runs[0].key if current else None,
                           batch=current.batch if current else None, progress=[r.status for r in lab.runs])
+            if path == '/api/history' and busy and live:
+                live['size'] = current.events.measure()
             if history.path == ':memory:':
                 return self.read(history, path, query, live, result)
             return await asyncio.to_thread(history.read, self.read, path, query, live, result)
@@ -127,7 +129,11 @@ class API:
 
         key = param('key')
         if path == '/api/history':
-            return dict(records=list(history.records(int(param('offset', 0)))), storage=history.storage())
+            records = list(history.records(int(param('offset', 0))))
+            for r in records:
+                if live and r['key'] == live['key']:
+                    r.update(live)
+            return dict(records=records, storage=history.storage(), busy=result['busy'])
         if path == '/api/export':
             return history.chunk(key, int(param('part', 0)))
         if path == '/api/conditions':

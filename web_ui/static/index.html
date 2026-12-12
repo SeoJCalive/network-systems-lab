@@ -71,6 +71,7 @@
           <label>재시작 시 <select id="remember"><option value="keep">처리 ID 유지</option><option value="reset">기억 초기화</option></select></label>
           <label>종료 <span><input id="end" type="number" min="1" max="3600" step="0.001" placeholder="수동 중지"> 초</span></label>
           <div id="auto"></div>
+          <label id="manualLimit">기록 한도에서 자동 중지 <span><input id="limitMiB" type="number" min="1" max="16384" required value="1024"> MiB</span></label>
           <button id="modes">세 방식 비교</button>
         </section>
         <section id="detail" hidden>

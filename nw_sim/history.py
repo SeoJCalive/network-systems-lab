@@ -6,6 +6,7 @@ import tempfile
 import secrets
 from contextlib import contextmanager
 import sqlite3
+import zlib
 import time
 from collections.abc import Sequence
 
@@ -98,6 +99,9 @@ def apply(state, e):
     elif kind == 'signal' and nodes[peer].get('pauseId') == e['pauseId']:
         nodes[peer]['signals'][name] = e['seenAt']
     elif kind == 'table':
+        if 'database' in e:
+            e = e.copy()
+            n['database'] = e.pop('database')
         for target in targets:
             n['tables'][target] = e
         if first in targets:
@@ -157,14 +161,26 @@ def totals(state):
     return counts
 
 
+def used_bytes(db):
+    # Exclude reusable pages and transient WAL copies. Only one run writes at a time.
+    pages = db.execute('PRAGMA page_count').fetchone()[0] - db.execute('PRAGMA freelist_count').fetchone()[0]
+    return pages * db.execute('PRAGMA page_size').fetchone()[0]
+
+
 class Events(Sequence):
     """List-like indexed reads for incremental clients; never retain a run's event list."""
     def __init__(self, db, key, scenario):
         self.db, self.key = db, key
         self.state = initial(scenario)
         self.count = 0
+        self.base = used_bytes(db)
+        self.pending_bytes = self.checkpoint_at = 0
         self.size = 0
         self.last_time = 0
+
+    def measure(self):
+        self.size = max(0, used_bytes(self.db) - self.base)
+        return self.size
 
     def __len__(self):
         return self.count
@@ -214,20 +230,21 @@ class Events(Sequence):
             self.db.execute('INSERT INTO events VALUES (?,?,?,?,?,?,?,?)',
                             (self.key, index, event['t'], kind, event.get('id'), kind not in HIDDEN, data,
                              event.get('flow')))
-        self.size += len(data) + 110  # log row plus approximate key/index overhead
+        self.pending_bytes += len(data)
         apply(self.state, event)
         self.count = index
         self.last_time = event['t']
-        if index % 500 == 0:
-            state = json.dumps(self.state, separators=(',', ':'))
-            self.size += len(state)
+        if self.pending_bytes >= 1024**2 or (self.pending_bytes >= 65536 and event['t'] - self.checkpoint_at >= 2000):
+            self.pending_bytes = 0
+            self.checkpoint_at = event['t']
+            state = zlib.compress(json.dumps(self.state, separators=(',', ':')).encode(), 1)
             self.db.execute('INSERT INTO checkpoints VALUES (?,?,?,?,?)',
                             (self.key, index, event['t'], state, CHECKPOINT))
 
 
 CHUNK_BYTES = 32 * 1024**2
 SCHEMA = 2
-CHECKPOINT = 2
+CHECKPOINT = 3
 WIDTHS = (100, 1000, 10000, 60000)
 FINISHED = {'stopped', 'finished', 'error', 'imported', 'skipped', 'limit'}
 
@@ -302,6 +319,8 @@ class History:
 
     def rebuild(self, key):
         s, summary = self.get(key)
+        old_size, = self.db.execute('SELECT size FROM runs WHERE key=?', (key,)).fetchone()
+        before = used_bytes(self.db)
         for table in ('checkpoints', 'deliveries', 'buckets'):
             self.db.execute(f'DELETE FROM {table} WHERE run=?', (key,))
         log = Events(self.db, key, s)
@@ -313,7 +332,7 @@ class History:
             if summary.get('legacy'):
                 stats.pop('dispatch')
                 stats.pop('unfinished')
-        self.finish(summary | stats, log.size)
+        self.finish(summary | stats, max(0, old_size + used_bytes(self.db) - before))
 
     def read(self, fn, *args):
         reader = History(self.path, reader=True)
@@ -401,7 +420,7 @@ class History:
             stop = end[0] if end else 0
         row = self.db.execute('SELECT i,state FROM checkpoints WHERE run=? AND i<=? AND version=? ORDER BY i DESC LIMIT 1',
                               (key, stop, CHECKPOINT)).fetchone()
-        index, state = (row[0], json.loads(row[1])) if row else (0, initial(s))
+        index, state = (row[0], json.loads(zlib.decompress(row[1]))) if row else (0, initial(s))
         for data, in self.db.execute('SELECT data FROM events WHERE run=? AND i>? AND i<=? ORDER BY i',
                                      (key, index, stop)):
             apply(state, json.loads(data))
@@ -412,11 +431,16 @@ class History:
         if len(groups) == 1:
             flow = None
         for node in state['nodes'].values():
-            for table in node['tables'].values():
-                table['rows'] = evidence(s, summary['mode'], table)
             table = node['tables'].get(flow or state['first'])
+            if 'database' in node:
+                node['rows'] = evidence(s, summary['mode'], next(iter(node['tables'].values())) | {'database': node.pop('database')})
+            else:
+                for entry in node['tables'].values():
+                    entry['rows'] = evidence(s, summary['mode'], entry)
             if table:
-                node.update(table=table, rows=table['rows'])
+                node['table'] = table
+                if 'rows' in table:
+                    node['rows'] = table['rows']
                 if flow:
                     node['path'] = table['path']
         if flow:
@@ -452,14 +476,26 @@ class History:
                 pass
         return dict(bytes=total, days=row[0] if row else None, mib=row[1] if row else None)
 
-    def delete(self, keys):
+    def delete(self, keys, *, defer=False):
         require(isinstance(keys, list) and keys and all(isinstance(k, str) for k in keys), '기록을 선택하세요.')
         with self.batch():
             for key in keys:
                 require(self.get(key)[1]['status'] in FINISHED, '종료한 실행만 지울 수 있습니다.')
-                for table in ('events', 'deliveries', 'checkpoints', 'buckets'):
-                    self.db.execute(f'DELETE FROM {table} WHERE run=?', (key,))
+            self.db.execute('CREATE TABLE IF NOT EXISTS removed (key TEXT PRIMARY KEY)')
+            for key in keys:
+                self.db.execute('INSERT INTO removed VALUES (?)', (key,))
                 self.db.execute('DELETE FROM runs WHERE key=?', (key,))
+        if not defer:
+            self.reclaim()
+
+    def reclaim(self):
+        # A crash between logical deletion and idle cleanup leaves a durable work list.
+        if not self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='removed'").fetchone():
+            return
+        with self.batch():
+            for table in ('events', 'deliveries', 'checkpoints', 'buckets'):
+                self.db.execute(f'DELETE FROM {table} WHERE run IN (SELECT key FROM removed)')
+            self.db.execute('DROP TABLE removed')
         self.db.execute('VACUUM')
         self.db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
 
@@ -470,6 +506,7 @@ class History:
         return self.prune()
 
     def prune(self):
+        self.reclaim()
         row = self.db.execute('SELECT days,mib FROM settings WHERE id=1').fetchone()
         if not row or not any(row):
             return []
@@ -591,7 +628,7 @@ class History:
                     if summary['legacy']:
                         stats.pop('dispatch')
                         stats.pop('unfinished')
-                    self.finish(summary | stats, log.size)
+                    self.finish(summary | stats, log.measure())
                     keys.append(summary['key'])
             except (TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
                 raise ValueError('이벤트 형식이 맞지 않습니다.') from exc
@@ -637,7 +674,8 @@ def validate_event(s, e, last, end, mode):
         require(isinstance(e['path'], list) and all(n in nodes for n in e['path']), '경로를 확인하세요.')
     if e['kind'] == 'table':
         require(isinstance(e['costs'], dict), '경로 근거를 확인하세요.')
-        evidence(s, mode, e)
+        if mode != 'ls' or e.get('shared') is not True or 'database' in e:
+            evidence(s, mode, e)
     if e['kind'] == 'pending':
         require(isinstance(e['peers'], list), 'ACK 대기를 확인하세요.')
     if e['kind'] == 'drained':

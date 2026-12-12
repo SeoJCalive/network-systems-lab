@@ -60,7 +60,9 @@ def check_pattern(p, end):
 
 def validate(s):
     require(isinstance(s, dict), '망 설정을 확인하세요.')
-    options = ('remember', 'sends', 'routing', 'flows')
+    options = ('remember', 'sends', 'routing', 'flows', 'limitMiB')
+    if 'limitMiB' in s:
+        number(s, 'limitMiB', 1, 16384)
     if 'flows' in s:
         first = group(s, 'flows', 1, 8)[0]
         fields(first, 'id source destination pattern')

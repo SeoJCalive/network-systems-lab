@@ -48,7 +48,7 @@ export function nodeDetails(frame, id) {
   const waiting = [...n.pending.values()].filter(e => !frame.flow || frame.flow === e.flow).map(e =>
     `<span>${packetButton(e.id, e.flow)} ${e.peers.join(' / ') || '경로 없음'}${e.attempt ? ` · 재시도 ${e.attempt}` : ''}</span>`);
   const routes = Object.entries(n.tables).filter(([fid]) => !frame.flow || frame.flow === fid).map(([fid,t]) =>
-    routing(frame.summary.mode, `${fid} · ${frame.byFlow[fid].destination}`, t, t.rows));
+    routing(frame.summary.mode, `${fid} · ${frame.byFlow[fid].destination}`, t, t.rows || n.rows));
   return `<div>${info}</div>${last}${peers.length ? sockets : '이웃 없음'}
     ${routes.join('')}${peers.length ? queues : ''}
     <div class="ids"><b>ACK 대기 ${waiting.length}</b>${waiting.join('')}</div>

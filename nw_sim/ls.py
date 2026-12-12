@@ -46,10 +46,11 @@ class LinkState(Router):
                      if u in self.database.get(v, {}).get('costs', {})}
                  for u, m in self.database.items()}
         database = {u: m['costs'] for u, m in self.database.items()}
-        for dst in self.destinations:
+        for i, dst in enumerate(self.destinations):
             path = shortest(graph, me, dst)
             cost = sum(graph[a][b] for a, b in zip(path, path[1:])) if path else None
-            self.publish(path, dst, database=database, cost=cost)
+            # The ordered stream replaces the node's LSDB before its dependent paths.
+            self.publish(path, dst, cost=cost, **(dict(shared=True) if i else dict(database=database)))
 
     @staticmethod
     def rows(e, peers):

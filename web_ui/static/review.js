@@ -47,7 +47,7 @@ function record(r) {
     <div><b>${r.flowCount > 1 ? '흐름 '+r.flowCount : r.source+' → '+r.sink} · ${modes[r.mode]}</b><small>${when(r)}</small>${r.recordingError != null ? `기록 중단 ${seconds(r.recordingError)}초` : ''}</div>
     <div>노드 ${r.nodes} · 링크 ${r.links}<small>${states[r.status]} · ${seconds(r.elapsed)}초</small></div>
     <div>도착 ${r.deliver ?? '—'} / ${r.send ?? '—'}<small>평균 지연 ${ms(r.latency, '—')}</small></div>
-    <div>약 ${size(r.size)}<small>재전송 ${r.retry ?? '—'} · 버림 ${r.drop ?? '—'}</small></div>
+    <div>약 ${size(r.size)}<small>${r.elapsed ? `${size(r.size * 60000 / r.elapsed)}/분 · ` : ''}재전송 ${r.retry ?? '—'} · 버림 ${r.drop ?? '—'}</small></div>
     <div class="row"><button data-open="${r.key}">기록 열기</button><button data-copy="${r.key}">조건 복사</button>
       <button data-export="${r.key}">내보내기</button><button data-delete="${r.key}" ${['starting','running','draining'].includes(r.status) ? 'disabled' : ''}>삭제</button></div></div>`;
 }
@@ -153,7 +153,7 @@ export function review(api, open, copy, scope, focusFlow) {
     show('실행 기록');
     try {
       offset = page;
-      const { records, storage } = await api(`history?offset=${page}`);
+      const { records, storage, busy } = await api(`history?offset=${page}`);
       content.innerHTML = `<div class="row actions"><b>DB와 보조 파일 ${size(storage.bytes)}</b>
         <button id="import">기록 가져오기</button><span id="choice"></span>
         <button id="compare">선택 비교</button><button id="removeRecords">선택 삭제</button></div>
@@ -161,6 +161,7 @@ export function review(api, open, copy, scope, focusFlow) {
           <label>보존 기간 <input type="number" id="days" min="1" placeholder="제한 없음" value="${storage.days ?? ''}"> 일</label>
           <label>기록 용량 <input type="number" id="mib" min="1" placeholder="제한 없음" value="${storage.mib ?? ''}"> MiB</label>
           <button id="saveRetention">저장</button><small>기간이나 추정 용량을 넘으면 오래된 종료 기록부터 삭제합니다.</small></div>
+        ${busy ? '<p>실행 중에는 끝난 기록만 삭제할 수 있습니다. 파일 공간은 실행이 끝나면 회수합니다.</p>' : ''}
         <div id="recordsList">${records.map((r, i) => (r.batch && records[i - 1]?.batch !== r.batch
           ? `<div class="group"><button data-batch="${r.batch}">세 방식 결과 보기</button></div>` : '') + record(r)).join('') || '아직 실행 기록이 없습니다.'}</div>
         <div class="row pages">${page ? '<button id="prev">이전</button>' : ''}${records.length === 50 ? '<button id="next">다음</button>' : ''}</div>`;
