@@ -208,6 +208,9 @@ export function topology(root, s, clear) {
         const role = flows.some(f => f.source === id) ? '출발' : flows.some(f => f.destination === id) ? '도착' : '중계';
         const stop = n?.status === 'paused' || n?.status === 'exit';
         box.classList.toggle('terminal', role !== '중계');
+        box.classList.toggle('source', role === '출발');
+        box.classList.toggle('running', n?.status === 'running');
+        box.classList.toggle('killed', n?.status === 'exit');
         box.classList.toggle('stopped', stop);
         box.classList.toggle('via', onPath.has(id));
         const index = trace?.steps?.findIndex(e => e.node === id) ?? -1;
