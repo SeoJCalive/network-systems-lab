@@ -9,10 +9,12 @@ def conditions(history, key):
     s['routing'] = info['mode']
     planned, manual, sends = [], {}, []
     stop = info['elapsed']
-    for e in history.events(key, 'plan', 'fault', 'release', 'restore', 'dispatch', 'send', 'drain'):
+    for e in history.events(key, 'plan', 'fault', 'release', 'restore', 'dispatch', 'send', 'drain', 'skipped'):
         kind, t = e['kind'], e['t']
         if kind == 'drain':
             stop = t
+        elif kind == 'skipped':
+            sends.append(dict(at=e['at'], count=e['count']))
         elif kind == ('send' if info.get('legacy') else 'dispatch'):
             if sends and sends[-1]['at'] == t and sends[-1]['count'] < 20:
                 sends[-1]['count'] += 1
@@ -53,6 +55,7 @@ def measure(history, key, anchor):
     zero = anchor['t'] if anchor else 0
     detection = route = recovery = arrival = None
     opportunities = set()
+    sent = 0
     changes, series = [], []
     # Link endpoints can report a route change just BEFORE the last configuration ACK.
     # Preserve signed offsets rather than replacing observations with the planned time.
@@ -66,14 +69,20 @@ def measure(history, key, anchor):
         elif kind == 'unreachable' and anchor and detection is None and t >= since:
             if touches(anchor['fault'], e['node'], e['peer']):
                 detection = t - zero
-        elif kind == 'send' and t >= zero:
-            opportunities.add(e['id'])
+        elif kind == 'send' and anchor and t >= zero:
+            sent += 1
+            if recovery is None:
+                opportunities.add(e['id'])
         elif kind == 'deliver':
             series.append(dict(t=t - zero, ms=e['ms'], id=e['id']))
             if anchor and recovery is None and e['id'] in opportunities:
                 recovery, arrival = t - zero, e['id']
-    return dict(info, scenario=s, zero=zero, series=series, changes=changes, detection=detection,
-                route=route, recovery=recovery, arrival=arrival, opportunities=len(opportunities))
+    plans = [e['fault'] for e in history.events(key, 'plan')]
+    if plans:
+        s['faults'] = plans
+    actions = [dict(e['fault'], at=e['t']) for e in history.events(key, 'fault') if 'at' not in e['fault']]
+    return dict(info, scenario=s, manual=actions, zero=zero, series=series, changes=changes, detection=detection,
+                route=route, recovery=recovery, arrival=arrival, opportunities=sent)
 
 
 def compare(history, keys, index=0):

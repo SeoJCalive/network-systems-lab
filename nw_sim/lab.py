@@ -258,7 +258,7 @@ class Run:
         for f in self.active:
             if f not in active:
                 if self.changes.pop(f['fid'], None):
-                    self.log('', 'missed', fault=f)
+                    self.log('', 'missed', fault=f, unconfirmed=True)
                 else:
                     self.changes[f['fid']] = (f, True, self.endpoints(f), self.revision)
         for f in active:
@@ -310,6 +310,7 @@ class Run:
                         if self.processes[name].poll() is not None or time.monotonic() > deadline:
                             raise RuntimeError('Worker failed to start')
                     await asyncio.sleep(.01)
+            self.history.db.execute('UPDATE runs SET created=? WHERE key=?', (time.time(), self.key))
             self.start = time.monotonic()
             self.status = 'running'
             end = self.scenario['duration']
@@ -355,6 +356,8 @@ class Run:
                         await asyncio.wait_for(self.wake.wait(), timeout)
                     except asyncio.TimeoutError:
                         pass
+            if not self.stop.is_set() and self.active != active:
+                await self.apply(active)
             await self.drain()
         except Exception as exc:
             self.log(name if self.start is None else '', 'error', startup=self.start is None, error=str(exc))

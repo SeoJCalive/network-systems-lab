@@ -23,6 +23,15 @@ class API:
         self.lab = Lab(path)
         self.presets = {name: load(PRESETS / f'{name}.json')
                         for name in ('triangle', 'dual', 'line', 'ring', 'mesh')}
+        self.examples = {
+            'triangle': validate(self.presets['triangle'] | dict(faults=[
+                dict(type='congestion', target='A:T', value=160, at=1500, duration=2500)])),
+            'line': validate(self.presets['line'] | dict(duration=None, faults=[
+                dict(type='loss', target='Monitor:R2', ackOnly=True, value=100, at=1000, duration=2400)])),
+            'dual': validate(self.presets['dual'] | dict(duration=None, routing='fixed', faults=[
+                dict(type='pause', target='R1', at=2000, duration=2500),
+                dict(type='cut', target='R1:R2', at=6000, duration=2000)])),
+        }
 
     async def request(self, path, query, body):
         lab = self.lab
@@ -65,6 +74,8 @@ class API:
             return {'ok': True}
         if path == '/api/presets':
             return self.presets
+        if path == '/api/examples':
+            return self.examples
         def param(name, default=None):
             return query.get(name, [default])[0]
 
@@ -79,6 +90,8 @@ class API:
             keys = query.get('key', [])
             if param('batch'):
                 keys = [r['key'] for r in history.records(batch=param('batch')) if r['status'] == 'finished']
+            require(not param('batch') or len(keys) >= 3, '비교를 마친 기록이 부족합니다.')
+            require(param('batch') or len(keys) == 2, '비교할 기록 두 개를 선택하세요.')
             return compare(history, keys, int(param('anchor', 0)))
         if path == '/api/view':
             current = next((r for r in lab.runs if r.status in ('running', 'draining', 'starting')),

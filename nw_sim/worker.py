@@ -227,7 +227,7 @@ class Node:
             self.emit('settled', id=seq)
 
     def originate(self, seq):
-        self.seen.add(seq)
+        self.seen.execute('INSERT INTO seen VALUES (?)', (seq,))
         self.emit('send', id=seq)
         self.task(self.forward(dict(kind='DATA', id=seq, sent=time.monotonic(), path=[self.name])))
 
