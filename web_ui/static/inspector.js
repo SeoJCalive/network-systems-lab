@@ -23,6 +23,32 @@ function queue(node, peer, capacity) {
   }).join('')}</div>`;
 }
 
+export function nodeBrief(view, id, flow) {
+  const n = view.nodes.get(id), table = n.tables[flow.id];
+  const next = table?.path[1];
+  const primary = table?.paths?.[0];
+  const former = primary?.includes(id) && primary[primary.indexOf(id)+1];
+  const changed = former && next && former !== next;
+  const route = n.status !== 'running' ? states[n.status] : id === flow.destination ? '도착지'
+    : next ? (changed ? `${former} 대신 ${next}` : `다음 홉 ${next}`) : table ? '경로 없음' : '경로 확인 중';
+  const reason = changed ? '주 경로를 쓸 수 없어 예비 경로를 선택했습니다.'
+    : table ? `${catalog.modes[view.summary.mode].reason} · ${pathText(table.path)}` : '';
+  let queued = 0, waiting = 0;
+  for (const q of n.queues.values()) queued += q.length;
+  for (const e of n.pending.values()) if (!view.flow || view.flow === e.flow) waiting++;
+  return `<div class="row spread">${flow.id} · ${flow.destination} 방면<strong>${route}</strong></div>${reason}
+    <div class="stats">대기열 ${queued}　 ACK 대기 ${waiting}　 처리 ${n.processed}건</div>`;
+}
+
+export function linkBrief(view, link) {
+  const {a,b,slots = 4} = link;
+  return [a,b].map(id => {
+    const n = view.nodes.get(id), peer = id === a ? b : a;
+    let waiting = 0;
+    for (const e of n.pending.values()) if (e.peer === peer) waiting++;
+    return `<div class="row spread"><b>${id} → ${peer}</b>대기열 ${n.queues.get(peer)?.length || 0}/${slots}　 ACK 대기 ${waiting}</div>`;
+  }).join('');
+}
 // Node identifiers are restricted by scenario.validate; other values here are worker numbers.
 export function nodeDetails(frame, id) {
   const n = frame.nodes.get(id);

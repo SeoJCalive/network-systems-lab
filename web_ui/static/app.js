@@ -1,7 +1,7 @@
 import { catalog, configure, modes, states, kinds, faultText, pathText, targetText, seconds } from './copy.js';
 import { edge, observe, packetTrace, activeFaults, affects } from './trace.js';
 import { review, download } from './review.js';
-import { nodeDetails, linkDetails } from './inspector.js';
+import { nodeDetails, linkDetails, nodeBrief, linkBrief } from './inspector.js';
 import { timeline, eventList, controls, windowQuery } from './timeline.js';
 import { topology, arrange } from './map.js';
 
@@ -16,6 +16,9 @@ const partition = ':partition:';
 let archive, workspace, draft, group, batchId, progress, cursor;
 let scope = '', editing = 'F1';
 let exampleName = '';
+const main = document.querySelector('main');
+const panel = document.querySelector('aside');
+let settingsOpen = false, expanded = false, applying = false;
 const flows = () => s.flows || [{ id:'F1', source:s.source, destination:s.sink, pattern: s.duration && !s.sends
   ? { type:'repeat', at:0, interval:s.interval } : { type:'manual' } }];
 const current = () => flows().find(f => f.id === editing) || flows()[0];
@@ -93,13 +96,20 @@ const live = () => !draft && !batchId && !archive && !past && busy && frame?.sum
 const linkId = (l) => edge(l.a, l.b);
 const node = (id) => s.nodes.find((n) => n.id === id);
 const link = (id) => s.links.find((l) => linkId(l) === id);
-function tab(history) {
-  document.querySelector('main').classList.toggle('history-tab', history);
-  $('detailsTab').setAttribute('aria-pressed', !history);
-  $('historyTab').setAttribute('aria-pressed', history);
-}
-$('detailsTab').onclick = () => tab(false);
-$('historyTab').onclick = () => tab(true);
+$('configure').onclick = () => {
+  if (locked()) {
+    $('flowState').hidden = !$('flowState').hidden;
+    render();
+  } else select(null, !settingsOpen);
+};
+$('closeSettings').onclick = () => select();
+$('expand').onclick = () => { expanded = !expanded; applying = false; render(); };
+$('faultPanel').onclick = () => { applying = !applying; expanded = false; render(); };
+$('find').onchange = e => {
+  map.fit();
+  select(e.target.value);
+};
+$('near').onclick = () => map.nearby(selected);
 $('partition').onclick = () => select(partition);
 $('return').onclick = () => {
   cursor = past = packetId = null;
@@ -129,7 +139,7 @@ document.querySelector('main').addEventListener('click', (e) => {
       syncFlows();
     }
     packetId = +button.dataset.packet;
-    tab(true);
+    select();
     poll();
   } else if (button.dataset.scope) focusFlow(button.dataset.scope);
   else if (button.dataset.time) scrub(+button.dataset.time);
@@ -173,6 +183,8 @@ function load(scenario, routing = scenario.routing || 'dv') {
 function rebuild(id) {
   map?.disconnect();
   map = topology(graph, s, (target) => command('clear', { target }));
+  $('find').replaceChildren(new Option('지도에서 찾기', ''), ...s.nodes.map(n => new Option(n.id,n.id)),
+    ...s.links.map(l => new Option(`${l.a} – ${l.b}`,linkId(l))));
   for (const key of ['source', 'sink']) {
     $(key).replaceChildren(...s.nodes.map((n) => new Option(n.id, n.id)));
     $(key).value = s[key];
@@ -181,8 +193,11 @@ function rebuild(id) {
   select(id);
 }
 
-function select(id) {
-  tab(false);
+function select(id, settings = false) {
+  settingsOpen = settings;
+  expanded = false;
+  applying = id === partition;
+  $('find').value = id && id !== partition ? id : '';
   selected = id;
   document.querySelector('aside').scrollTop = 0;
   first = tool = null;
@@ -191,7 +206,7 @@ function select(id) {
   if (id) {
     const n = node(id), l = link(id);
     const group = id === partition;
-    $('target').textContent = group ? kinds.partition : n ? `노드 ${id}` : `링크 ${l.a} – ${l.b}`;
+    $('target').textContent = group ? kinds.partition : n ? id : `${l.a} – ${l.b}`;
     $('group').hidden = !group;
     if (group) $('group').innerHTML = s.nodes.map((point) =>
       `<label><input type="checkbox" value="${point.id}">${point.id}</label>`).join('');
@@ -233,7 +248,7 @@ function validation() {
     if (name !== selected && node(name)) return '이미 쓰는 이름입니다.';
   }
   if (link(selected) && !$('delay').validity.valid) return '지연: 1~1,000 ms';
-  if (s.nodes.length < 2) return '실행하려면 노드가 두 개 이상 필요합니다.';
+  if (s.nodes.length < 2) return '노드를 두 개 이상 놓고 연결하세요.';
   return '';
 }
 
@@ -410,6 +425,12 @@ graph.onwheel = e => {
 graph.onclick = (e) => {
   if (pending || e.target.closest('.fault') || (drag?.moved && e.detail)) return;
   const id = e.target.closest('[data-id]')?.dataset.id;
+  if (selected === partition && node(id)) {
+    const input = $('group').querySelector(`[value="${id}"]`);
+    input.checked = !input.checked;
+    render();
+    return;
+  }
   if ((tool === 'add' || !s.nodes.length) && !id) {
     let i = 1;
     while (node('N' + i)) i++;
@@ -439,7 +460,7 @@ graph.onclick = (e) => {
 graph.onpointerdown = (e) => {
   const pick = e.target.closest('.node .pick');
   if (tool || !e.isPrimary || e.button !== 0 || e.target.closest('.fault')) return;
-  drag = { point: !archive && pick ? node(pick.dataset.id) : null, x: e.clientX, y: e.clientY, pointer: e.pointerId };
+  drag = { point: !locked() && pick ? node(pick.dataset.id) : null, x: e.clientX, y: e.clientY, pointer: e.pointerId };
   e.target.setPointerCapture(e.pointerId);
 };
 graph.onpointermove = (e) => {
@@ -502,7 +523,7 @@ $('inject').onclick = () => {
     render();
   }
 };
-$('active').onclick = (e) => {
+$('incidents').onclick = (e) => {
   const fault = frame.faults.get(+e.target.dataset.clear);
   if (fault) command('clear', { target: fault.target });
 };
@@ -531,17 +552,26 @@ function update(id, html) {
 function inspect(view, faults) {
   const group = selected === partition;
   const relevant = faults.filter((f) => group ? f.type === 'partition' : affects(f, selected));
-  update('observation', !view ? '' : group ? '분리할 노드' : node(selected) ? nodeDetails(view, selected)
-    : linkDetails(view, selected, link(selected), relevant));
-  update('active', relevant.map((f) => {
-    const target = f.type === 'partition' ? targetText(f.target) + ' · ' : '';
-    const state = f.start == null ? '적용 중' : '적용됨';
-    const clear = catalog.faults[f.type].clear;
-    return `<p><b>${target}${faultText(f)} · ${state}</b>${f.duration ? `${seconds(f.at + f.duration)}초까지`
-      : `<button data-clear="${f.fid}"${live() && !pending ? '' : ' disabled'}>${clear}</button>`}</p>`;
-  }).join(''));
+  const isNode = node(selected);
+  const n = view?.nodes.get(selected);
+  $('identity').textContent = !view ? isNode ? '노드' : group ? '한쪽에 둘 노드를 선택하세요.' : '링크'
+    : n ? `${states[n.status]}${n.pid ? ` · PID ${n.pid} · TCP :${n.port}` : ''}`
+    : group ? '한쪽에 둘 노드를 선택하세요.' : view.connections.has(selected) ? 'TCP 연결됨' : 'TCP 미연결';
+  $('expand').hidden = group || !view;
+  $('expand').textContent = expanded ? '상세 접기' : isNode ? '프로세스 상세 ›' : '링크 상세 ›';
+  $('expand').setAttribute('aria-expanded', expanded);
+  $('observation').hidden = !view || !expanded;
+  if (view && !group) {
+    update('brief', n ? nodeBrief(view, selected, current()) : linkBrief(view, link(selected)));
+    if (expanded) update('observation', n ? nodeDetails(view, selected) : linkDetails(view, selected, link(selected), relevant));
+  } else update('brief','');
+  update('active', relevant.map(f => `<b>${faultText(f)} · ${f.start == null ? '적용 중' : '적용됨'}</b>`).join('<br>'));
   const schedule = $('when').value === 'plan';
-  $('apply').hidden = !!past || !!batchId || (!group && relevant.some((f) => !f.duration && f.target === selected));
+  const blocked = !!past || !!batchId || !!archive || relevant.some(f => !f.duration && f.target === selected);
+  $('faultPanel').hidden = group || blocked;
+  $('faultPanel').textContent = applying ? '접기 ▴' : view ? '장애 주입 ▾' : '장애 예약 ▾';
+  $('faultPanel').setAttribute('aria-expanded', applying);
+  $('apply').hidden = blocked || !applying;
   $('apply').disabled = locked() && (!live() || !!pending);
   $('schedule').hidden = !schedule;
   $('inject').textContent = schedule ? '장애 예약' : '지금 적용';
@@ -568,10 +598,19 @@ function render() {
   const error = view?.error;
   const faults = running ? activeFaults(view) : [];
   const trace = view && packetId ? packetTrace(view, packetId) : null;
-  map.draw(running, first || selected, faults, error, trace, live() && !pending);
-  $('highlight').textContent = trace ? `${trace.flow || ''} #${trace.id} · 통과한 링크 ${trace.links.size}` : '';
-  $('history').hidden = $('tabs').hidden = !frame;
-  $('workbench').textContent = archive ? '기록 재생' : busy ? '실행 지도' : '망 편집·실행';
+  panel.hidden = !selected && (!settingsOpen || frozen);
+  main.classList.toggle('docked', !panel.hidden && (!running || expanded || applying || s.nodes.length >= 10));
+  main.classList.toggle('editing', !frozen);
+  $('near').hidden = !selected || selected === partition;
+  map.draw(running, selected === partition ? groupMembers() : first || selected, faults, error, trace, live() && !pending);
+  const choice = graph.querySelector('.node .pick[aria-pressed=true],.link .pick[aria-pressed=true]');
+  if (choice && !main.classList.contains('docked')) {
+    const item = choice.parentElement;
+    panel.classList.toggle('right', item.offsetLeft > graph.clientWidth / 2);
+    panel.classList.toggle('lower', item.offsetTop < graph.clientHeight * .43);
+  }
+  update('incidents', faults.map(f => `<div class="row" data-kind="${f.type}"><b>${targetText(f.target)} · ${faultText(f)}</b>${f.duration ? `${seconds(f.at+f.duration)}초까지` : live() ? `<button data-clear="${f.fid}" ${pending ? 'disabled' : ''}>${catalog.faults[f.type].clear}</button>` : ''}</div>`).join(''));
+  $('history').hidden = !frame;
   $('partition').hidden = !!archive || !!batchId;
   $('partition').disabled = s.nodes.length < 2 || (frozen && !live()) || !!pending;
   $('return').hidden = !past && !archive;
@@ -584,7 +623,8 @@ function render() {
   }
   $('status').textContent = start ? states.starting : pending?.path === 'stop' ? '중지 중'
     : error ? `${error.node} ${error.startup ? '기동 실패' : '실행 오류'}` : states[r?.status] || '실행 전';
-  $('run').textContent = busy ? '중지' : '실행';
+  if (live() && !pending) $('status').textContent = `● 실행 중　${seconds(r.elapsed)}초`;
+  $('run').textContent = busy ? '실행 중지' : '실행';
   if (past) $('status').textContent = `${archive ? '읽기 전용' : '다시 보기'} · ${seconds(r.elapsed)}초`;
   if (draft) {
     $('status').textContent = '실행 중 · 초안';
@@ -592,7 +632,7 @@ function render() {
   }
   if (batchId && busy) $('status').textContent = `${progress} · ${$('mode').selectedOptions[0].text} · ${states[r?.status] || states.starting}`;
   $('run').disabled = !!past || !!pending || ((!busy || draft) && !!validation());
-  $('run').hidden = !!archive;
+  $('run').hidden = !!archive || !!past;
   $('records').disabled = !!pending;
   $('results').disabled = !!pending || busy;
   $('draft').hidden = !busy || !!batchId || !!past;
@@ -618,21 +658,25 @@ function render() {
   graph.dataset.tool = tool || '';
   $('counts').textContent = `노드 ${s.nodes.length} · 링크 ${s.links.length}`;
   $('startHere').hidden = frozen || !!view || !!selected || !!tool || s.nodes.length < 2;
-  $('networkName').textContent = exampleName || '내 망';
+  $('networkName').textContent = exampleName || (archive ? '기록 재생' : draft ? '초안' : '내 망');
+  $('context').textContent = `${modes[mode]}　/　${catalog.reliability[s.reliability || 'hop']}`;
+  $('intro').textContent = `${current().source} → ${current().destination}`;
   $('bottleneck').hidden = !!exampleName || !examples?.bottleneck;
   const automatic = flows().some(f => f.pattern.type !== 'manual') || s.sends?.length || s.repeats?.length;
   $('nextStep').textContent = automatic ? '실행하면 일정에 따라 자동으로 보냅니다.' : '실행 후 보내기를 눌러 패킷을 전송하세요.';
   $('editFlow').hidden = flows().length === 1;
   $('removeFlow').hidden = $('removeFlow').disabled;
   $('editFlow').parentElement.hidden = frozen && flows().length === 1;
-  $('scopeBar').querySelector('small').textContent = view ? '지도 · 상세 · 시간축 · 이벤트' : '출발·도착 · 전송 설정';
+  $('configure').textContent = frozen ? ($('flowState').hidden ? '흐름 상세' : '흐름 접기') : '흐름과 망 설정';
+  $('configure').setAttribute('aria-expanded', frozen ? !$('flowState').hidden : settingsOpen);
+  if (!frozen) $('flowState').hidden = true;
   $('hint').textContent = start ? '노드를 시작하고 TCP 연결을 확인합니다.'
     : past ? (busy ? '다시 보는 동안에도 망은 계속 실행됩니다.' : '다시 보기')
     : batchId ? '비교 실행 중에는 상태만 볼 수 있습니다.'
-    : frozen ? '노드나 링크를 선택하면 상태를 보고 장애를 설정할 수 있습니다.'
+    : frozen ? (selected ? '' : '노드나 링크를 눌러 상태를 확인하세요.')
     : tool === 'add' || !s.nodes.length ? '빈 곳을 눌러 노드를 놓으세요.'
     : tool === 'connect' ? (first ? `${first}에 연결할 노드를 선택하세요.` : '연결할 두 노드를 차례로 선택하세요.')
-    : selected ? '빈 곳을 누르면 망 설정으로 돌아갑니다.'
+    : selected ? ''
     : '노드를 끌어 옮기거나, 노드와 링크를 눌러 편집하세요.';
   $('edit').hidden = frozen || selected === partition;
   $('inspect').hidden = !running;
@@ -667,13 +711,16 @@ function render() {
     $('repeat').hidden = false;
   }
   $('delivery').disabled = $('interval').disabled = $('amount').disabled = repeat || !!past;
-  $('send').hidden = !!archive;
+  $('send').hidden = !frozen || !!past || !!batchId;
   $('send').textContent = repeat ? '반복 중단' : '보내기';
   const badAmount = (!$('batch').hidden && !$('amount').validity.valid) || (!$('repeat').hidden && !$('interval').validity.valid);
   $('send').disabled = !live() || !!pending || (!repeat && (src.status !== 'running' || badAmount));
   const counts = view?.counts;
   $('totals').textContent = counts ? `${view.flow || '전체'} · 보냄 ${counts.send}　도착 ${counts.deliver}　재전송 ${counts.retry}` : '';
-  $('packet').textContent = !past && badAmount ? ($('batch').hidden ? '간격: 100~10,000 ms' : '묶음: 2~20건') : view?.packet || '';
+  const latest = view?.latest;
+  update('packet', !past && badAmount ? ($('batch').hidden ? '간격: 100~10,000 ms' : '묶음: 2~20건') : latest
+    ? `${seconds(latest.t)}초　${latest.kind === 'deliver' ? `도착 · ${latest.ms} ms` : latest.kind === 'send' ? '전송' : '재전송 한도 도달'} <button data-packet="${latest.id}" data-flow="${latest.flow || ''}">${latest.flow || ''} #${latest.id} 추적 ›</button>`
+    : running ? '아직 보낸 패킷이 없습니다.' : '');
 }
 
 async function api(path, body) {
@@ -704,7 +751,7 @@ function plans() {
     if (p.type === 'repeat') items.push(`<div>${f.id} · ${seconds(p.at)}–${p.until ? seconds(p.until)+'초' : '종료'} · ${p.interval} ms마다</div>`);
   }
   s.repeats?.forEach((p,i) => items.push(`<div>${p.flow} · ${seconds(p.at)}–${seconds(p.until)}초 · ${p.interval} ms마다 <button data-period="${i}">삭제</button></div>`));
-  update('plans', items.join(''));
+  update('plans', items.join('') || '예약된 일정이 없습니다.');
   $('scheduleFault').disabled = !s.nodes.length;
   $('scheduleSend').disabled = !$('sendAt').validity.valid || !!validation() || $('delivery').value === 'repeat'
     || ($('delivery').value === 'batch' && !$('amount').validity.valid) || (s.duration && millis('sendAt') >= s.duration);
@@ -731,6 +778,8 @@ $('scheduleSend').onclick = () => {
 };
 $('scheduleFault').onclick = () => {
   if (!selected) select(s.links.length ? linkId(s.links[0]) : s.source);
+  applying = true;
+  render();
   $('type').focus();
 };
 $('axis').onchange = () => {
@@ -918,7 +967,6 @@ async function poll(initial = false) {
         past = observe(result.view);
         past.summary = { ...past.summary, elapsed: past.at, status: 'replay', repeat: null };
         past.horizon = horizon;
-        if (changed && packetId) tab(true);
       }
       if (frame.summary.recordingError != null) notice(`${seconds(frame.summary.recordingError)}초에 기록 중단 · 저장 공간을 확인하세요.`);
       if (!busy && !past && selected === partition) select();
@@ -928,8 +976,9 @@ async function poll(initial = false) {
     if (busy) timer = setTimeout(poll, 120);
   } catch (e) {
     if (ticket !== request) return;
-    console.error(e);
-    notice(e.message);
+    pending = null;
+    notice(e instanceof TypeError ? '서버와 연결이 끊어졌습니다.' : e.message);
+    if (archive && !frame) $('return').hidden = false;
     if (!archive) timer = setTimeout(() => poll(initial), 1000);
   }
 }

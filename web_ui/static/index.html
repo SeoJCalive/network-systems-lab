@@ -9,11 +9,9 @@
   </head>
   <body>
     <header>
-      <h1>Network Systems Lab</h1>
       <nav class="row" aria-label="화면">
-        <button id="workbench" aria-pressed="true">망 편집·실행</button>
-        <button id="records" aria-pressed="false">실행 기록</button>
-        <button id="results" aria-pressed="false">비교</button>
+        <button id="workbench" aria-label="지도로 돌아가기" aria-pressed="true">NSL</button>
+        <strong id="networkName"></strong><span id="context"></span>
       </nav>
       <div class="row files">
         <button id="new">새 망</button>
@@ -24,44 +22,41 @@
       </div>
       <div class="row launch">
         <button id="copy" hidden>조건 복사</button>
-        <button id="draft" hidden>초안 편집</button>
-        <button id="return" hidden>실시간으로</button>
-        <output id="status">실행 전</output>
+        <output id="status">지도를 불러오는 중…</output>
         <button id="run" disabled>실행</button>
+        <button id="return" hidden>실시간으로</button>
+        <button id="draft" hidden>초안 편집</button>
+      </div>
+      <div class="row navigation">
+        <button id="records" aria-pressed="false">실행 기록 ›</button>
+        <button id="results" aria-pressed="false">비교</button>
       </div>
     </header>
     <div id="notice" role="alert" hidden></div>
     <main hidden>
       <section class="stage" aria-label="망 그리기">
-        <div class="row" id="startHere">
-          <strong id="networkName"></strong><span id="nextStep"></span>
-          <button id="bottleneck" hidden>병목 예제 열기</button>
-        </div>
-        <div id="scopeBar" class="row">
-          <label>표시할 흐름 <select id="flow"></select></label><small>지도 · 상세 · 시간축 · 이벤트</small>
-        </div>
         <div class="row tools">
           <button id="add" aria-pressed="false">+ 노드</button>
           <button id="connect" aria-pressed="false">연결</button>
           <button id="undo">되돌리기</button>
           <button id="layout">자동 배치</button>
-          <button id="out" aria-label="축소">−</button><button id="in" aria-label="확대">+</button><button id="mapFit">전체 맞춤</button>
           <button id="partition" hidden>망 분할</button>
-          <strong id="highlight"></strong>
           <span id="counts"></span>
+          <select id="find" aria-label="지도에서 찾기"></select>
+          <button id="near" hidden>선택 주변만 보기</button>
         </div>
-        <div class="canvas">
-          <div id="graph" aria-label="네트워크 망"></div>
-        </div>
-        <div id="hint" role="status"></div>
-      </section>
-      <div class="row tabs" hidden id="tabs">
-        <button id="detailsTab" aria-pressed="true">상세</button>
-        <button id="historyTab" aria-pressed="false">시간축 · 이벤트</button>
-      </div>
-      <aside>
+        <div class="surface">
+          <div class="canvas">
+            <div id="graph" class="graph" aria-label="네트워크 망"></div>
+            <div class="row viewport">
+              <button id="mapFit">전체 맞춤</button><button id="out" aria-label="축소">−</button><button id="in" aria-label="확대">+</button>
+              <span id="hint" role="status"></span>
+            </div>
+          </div>
+          <div id="incidents"></div>
+      <aside hidden>
         <section id="settings">
-          <h2>망 설정</h2>
+          <div class="row spread"><h2>흐름과 망 설정</h2><button id="closeSettings">닫기</button></div>
           <div class="row"><select id="editFlow" aria-label="흐름 설정"></select><button id="addFlow">+ 흐름</button><button id="removeFlow">삭제</button></div>
           <div class="ends">
             <label>출발<select id="source"></select></label>
@@ -92,7 +87,7 @@
           <button id="modes">세 방식으로 실행·비교</button>
         </section>
         <section id="detail" hidden>
-          <div class="row"><h2 id="target"></h2><button id="back">망 설정</button></div>
+          <div class="row spread"><h2 id="target"></h2><small id="identity"></small><button id="back" aria-label="선택 닫기">×</button></div>
           <div id="edit">
             <label id="nameField">이름 <input id="name" maxlength="10" autocomplete="off" /></label>
             <label id="pinField">위치 고정<input type="checkbox" id="pin"></label>
@@ -103,10 +98,15 @@
             <button id="remove"></button>
           </div>
           <div id="inspect" hidden>
-            <div id="observation"></div>
+            <div id="brief"></div>
             <div id="active"></div>
           </div>
-            <fieldset id="apply">
+          <div class="row spread">
+            <button id="expand" aria-expanded="false">프로세스 상세 ›</button>
+            <button id="faultPanel" aria-expanded="false">장애 주입 ▾</button>
+          </div>
+          <div id="observation" hidden></div>
+          <fieldset id="apply">
               <div id="group" hidden></div>
               <div class="row fault-controls">
                 <select id="type" aria-label="장애"></select>
@@ -124,17 +124,17 @@
               </div>
             </fieldset>
         </section>
-        <div id="validation" role="alert"></div>
-        <section class="route">
-          <h2>출발지 경로</h2>
-          <output id="route"></output>
-        </section>
       </aside>
+        </div>
+        <div id="validation" role="alert"></div>
+        <div class="row" id="startHere"><b id="intro"></b><span id="nextStep"></span><button id="bottleneck" hidden>병목 예제 열기</button></div>
+      </section>
       <section class="traffic" aria-label="패킷 전송">
         <div id="shares" class="row"></div>
         <div class="row sender">
-          <h2>전송</h2>
           <strong id="pair"></strong>
+          <label id="scopeBar">흐름 <select id="flow"></select></label>
+          <button id="configure">흐름과 망 설정</button>
           <select id="delivery" aria-label="전송 방식">
             <option value="single">한 건</option>
             <option value="batch">묶음</option>
@@ -145,14 +145,13 @@
           <button id="send" disabled>보내기</button>
         </div>
         <div class="result">
-          <span id="totals"></span>
           <output id="packet"></output>
         </div>
       </section>
+      <div id="flowState" hidden><output id="route"></output><span id="totals"></span></div>
       <section id="plan">
         <div class="row"><h2>일정</h2><label>시작 <input id="sendAt" type="number" min="0" step="0.001" required value="1"> 초</label>
-          <button id="scheduleSend">전송 예약</button><button id="scheduleFault">장애 예약</button>
-          <span>노드나 링크를 선택해 장애를 예약하세요.</span></div>
+          <button id="scheduleSend">전송 예약</button><button id="scheduleFault">장애 예약</button></div>
         <div id="plans"></div>
       </section>
       <section id="history" hidden>
@@ -199,6 +198,6 @@
       <p id="trialInfo"></p>
       <div class="row"><button id="cancelTrials">취소</button><button id="startTrials">비교 실행</button></div>
       <button id="fromRecords">저장한 기록 두 개 비교</button>
-    </dialog>
+    </section>
   </body>
 </html>
