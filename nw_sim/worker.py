@@ -41,6 +41,7 @@ class Node:
         self.peers = {}
         self.attempt = 0
         self.advertising = set()
+        self.refresh_at = defaultdict(int)
         self.flows = {f['id']: f for f in flows(self.s)}
         router = ROUTERS[config['mode']]
         groups = defaultdict(list)
@@ -165,9 +166,14 @@ class Node:
             if peers:
                 peer = peers[tick % len(peers)]
                 if self.profiles[peer].get('control'):
-                    for router in self.routers.values():
-                        for message in router.refresh():
+                    for group, router in self.routers.items():
+                        # Bound periodic work per heartbeat, not the change flood. Advance
+                        # separately for each peer so all origins are advertised even after loss.
+                        messages = router.refresh()
+                        start = self.refresh_at[peer, group]
+                        for message in messages[start:start+6]:
                             router.send(peer, message)
+                        self.refresh_at[peer, group] = start+6 if start+6 < len(messages) else 0
             await asyncio.sleep(.15)
 
     def release(self, peer, queue, now):

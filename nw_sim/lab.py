@@ -136,6 +136,8 @@ class Run:
                         self.log(name, **event)
                 if lines and self.recording_error is None:
                     self.saved = self.events.last_time
+                if len(data) == 65536:
+                    await asyncio.sleep(0)  # Give slot deadlines a turn before another buffered block.
         except sqlite3.Error as exc:
             self.failed(exc)
         except ConnectionError:
