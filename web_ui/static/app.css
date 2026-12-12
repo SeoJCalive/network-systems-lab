@@ -50,7 +50,7 @@ nav.row { gap:20px; }
 .launch { margin-left:auto; }
 #run,#return { min-width:96px; }
 #status { font-weight:bold; margin-inline:8px; }
-body:has(.observing) #status::first-letter { color:var(--signal); }
+body:has(.observing:not(.trial)) #status:has(+ #run:enabled:not([hidden]))::first-letter { color:var(--signal); }
 #notice,#validation,#reviewError { padding:9px var(--pad); border-bottom:var(--rule); font-weight:bold; color:var(--amber); box-shadow:inset 3px 0; }
 #notice::before,#validation::before,#reviewError::before { content:'!'; margin-right:10px; }
 body:has(main[hidden]) .files,body:has(main[hidden]) .launch,body:has(main:not(.editing)) .files,body:has(.observing) #results { display:none; }
@@ -375,6 +375,7 @@ summary { cursor: pointer; }
   .node strong:empty { inset:12%; }
   .item .pick[aria-pressed=true] { outline-offset:2px; }
   .graph line.emphasis,.graph line.incident { stroke-width:2.5; }
+  .graph line[data-fault=congestion] { stroke-width:4.5; stroke-dasharray:2 2; }
   .graph line.hop { stroke-width:3.5; }
   .graph line.pulse { stroke-width:5; }
   .graph path { stroke-width:2; }
@@ -526,7 +527,7 @@ summary { cursor: pointer; }
 #hopNote b { color:white; }
 #hopNote b { display:block; font-size:17px; }
 #journey .row { justify-content:start; }
-#steps [aria-current=true] i { background:var(--signal); color:var(--field,#0b2020); border-color:var(--signal); box-shadow:0 0 0 3px #56e4c023; }
+#steps [aria-current=true] i { background:var(--signal); color:#0b2020; border-color:var(--signal); box-shadow:0 0 0 3px #56e4c023; }
 #steps { display:flex; overflow:auto; position:relative; margin-top:10px; }
 #steps button { position:relative; flex:1; min-width:125px; border:0; display:grid; gap:2px; place-items:center; font-weight:400; background:none; box-shadow:none; color:var(--muted); }
 #steps button:hover { background:var(--panel); }
