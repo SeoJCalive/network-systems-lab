@@ -37,7 +37,7 @@ function queue(node, peer) {
   const slots = node.queues.get(peer) || [];
   return `<div class="slots">${Array.from({ length: 4 }, (_, i) => {
     const item = slots[i];
-    return `<span>${item ? (item.frame === 'ACK' ? 'ACK ' : '') + packetButton(item.id) : '–'}</span>`;
+    return `<span>${!item ? '–' : !item.id ? item.frame : (item.frame === 'ACK' ? 'ACK ' : '') + packetButton(item.id)}</span>`;
   }).join('')}</div>`;
 }
 
@@ -46,6 +46,7 @@ export function nodeDetails(frame, id) {
   const n = frame.nodes.get(id);
   const info = `${states[n.status]}${n.pid ? ` · PID ${n.pid} · 127.0.0.1:${n.port}` : ''}`;
   if (!n.pid) return info;
+  if (frame.summary.legacy && !n.table) return `${info}<p>포트 쌍·경로 근거·대기열 기록 없음</p>`;
   const peers = [];
   for (const { a, b } of frame.scenario.links) {
     if (a === id || b === id) peers.push(a === id ? b : a);
@@ -61,8 +62,8 @@ export function nodeDetails(frame, id) {
   return `<div>${info}</div>${last}${peers.length ? sockets : '이웃 없음'}
     ${routing(id, frame.scenario.sink, peers, n.table)}${peers.length ? queues : ''}
     <div class="ids"><b>ACK 대기 ${waiting.length}</b>${waiting.join('')}</div>
-    <div class="ids"><b>처리한 ID ${n.seen.length}</b>${n.seen.slice(-40).reverse().map(packetButton).join('')}
-    ${n.seen.length > 40 ? '최근 40건' : ''}</div>`;
+    <div class="ids"><b>처리한 ID ${n.processed}</b>${n.seen.slice().reverse().map(packetButton).join('')}
+    ${n.processed > 40 ? '최근 40건' : ''}</div>`;
 }
 
 export function linkDetails(frame, id, link, faults) {
@@ -72,13 +73,14 @@ export function linkDetails(frame, id, link, faults) {
   const rows = [a, b].map((n) => {
     const p = n === a ? b : a;
     const sock = frame.nodes.get(n).sockets.get(p);
-    return [n, sock ? `${sock.local} → ${sock.remote}` : '미연결'];
+    return [n, !sock ? '미연결' : sock.local ? `${sock.local} → ${sock.remote}` : '포트 기록 없음'];
   });
   return `<h3>TCP ${frame.connections.has(id) ? '연결됨' : '미연결'}<span>지연 ${ms + extra} ms</span></h3>
     ${extra ? `<div>기본 ${ms} ms · ${kinds.latency} ${extra} ms</div>` : ''}
     ${table(['노드', '내 포트 → 상대 포트'], rows)}
     <h3>트래픽<span>송신 기준</span></h3>
-    ${table(['방향', 'DATA', 'ACK', '버림'], [a, b].map((n) => [
-      `${n} → ${n === a ? b : a}`, stats[n].DATA, stats[n].ACK, stats[n].drop,
+    <div>장애 적용 · ${link.control ? '이웃 제어 메시지도 포함' : '데이터·ACK만'}</div>
+    ${table(['방향', 'DATA', 'ACK', '제어 큐 통과', '버림'], [a, b].map((n) => [
+      `${n} → ${n === a ? b : a}`, stats[n].DATA, stats[n].ACK, stats[n].control, stats[n].drop,
     ]))}`;
 }

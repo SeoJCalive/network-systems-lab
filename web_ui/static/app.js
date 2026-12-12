@@ -1,5 +1,6 @@
 import { states, kinds, faultText, pathText, targetText, seconds } from './copy.js';
-import { edge, observe, atTime, packetTrace, activeFaults, affects } from './trace.js';
+import { edge, observe, packetTrace, activeFaults, affects } from './trace.js';
+import { review, download } from './review.js';
 import { nodeDetails, linkDetails } from './inspector.js';
 import { timeline, eventList } from './timeline.js';
 import { topology } from './map.js';
@@ -7,13 +8,14 @@ import { topology } from './map.js';
 const $ = (id) => document.getElementById(id);
 const graph = $('graph');
 const undo = [];
-let presets, s, mode, map, frame, selected, tool, first, drag;
+let presets, examples, s, mode, map, frame, selected, tool, first, drag;
 const validName = /^[a-zA-Z가-힣][a-zA-Z가-힣0-9_-]{0,9}$/;
 let busy = false, pending, timer, request = 0;
 let past, packetId, eventLimit = 80;
 const partition = ':partition:';
-const locked = () => busy || !!pending || !!past;
-const live = () => !past && busy && frame?.summary.status === 'running';
+let archive, workspace, draft, group, batchId, progress, cursor;
+const locked = () => (busy && !draft) || !!pending || !!past || !!archive;
+const live = () => !draft && !batchId && !archive && !past && busy && frame?.summary.status === 'running';
 const linkId = (l) => edge(l.a, l.b);
 const node = (id) => s.nodes.find((n) => n.id === id);
 const link = (id) => s.links.find((l) => linkId(l) === id);
@@ -26,35 +28,31 @@ $('detailsTab').onclick = () => tab(false);
 $('historyTab').onclick = () => tab(true);
 $('partition').onclick = () => select(partition);
 $('return').onclick = () => {
-  past = null;
+  cursor = past = packetId = null;
   $('eventList').scrollTop = 0;
-  if (frame.summary.repeat) {
-    $('delivery').value = 'repeat';
-    $('interval').value = frame.summary.repeat;
-  }
-  if (!busy && selected === partition) select();
-  else render();
+  if (archive) {
+    archive = frame = null;
+    load(workspace.scenario, workspace.mode);
+  } else poll();
 };
 function scrub(t) {
-  if (pending || !frame) return;
-  const horizon = past?.horizon ?? frame.summary.elapsed;
-  past = atTime(frame, Math.min(horizon, t));
-  past.horizon = horizon;
+  if (pending || !frame || batchId) return;
+  cursor = Math.min(past?.horizon ?? frame.summary.elapsed, t);
   $('eventList').scrollTop = 0;
   tool = first = null;
-  render();
+  poll();
 }
 $('scrub').oninput = (e) => scrub(+e.target.value);
-$('untrace').onclick = () => { packetId = null; render(); };
+$('untrace').onclick = () => { packetId = null; poll(); };
 document.querySelector('main').addEventListener('click', (e) => {
   const button = e.target.closest('button');
   if (!button) return;
   if (button.dataset.packet) {
     packetId = +button.dataset.packet;
     tab(true);
-    render();
+    poll();
   } else if (button.dataset.time) scrub(+button.dataset.time);
-  else if (button.id === 'older') { eventLimit += 80; render(); }
+  else if (button.id === 'older') { eventLimit += 80; poll(); }
 });
 
 function notice(message = '') {
@@ -73,8 +71,11 @@ function remember() {
   notice();
 }
 
-function load(scenario, routing = 'dv') {
+function load(scenario, routing = scenario.routing || 'dv') {
   s = structuredClone(scenario);
+  $('seed').value = s.seed;
+  $('remember').value = s.remember === false ? 'reset' : 'keep';
+  $('end').value = s.duration ? s.duration / 1000 : '';
   $('mode').value = mode = routing;
   $('timeout').value = s.timeout;
   $('interval').value = s.interval;
@@ -105,7 +106,10 @@ function select(id) {
     $('group').hidden = !group;
     if (group) $('group').innerHTML = s.nodes.map((point) =>
       `<label><input type="checkbox" value="${point.id}">${point.id}</label>`).join('');
-    $('when').value = 'now';
+    $('when').value = locked() ? 'now' : 'plan';
+    $('at').value = 1;
+    $('plane').hidden = !l;
+    $('control').value = l?.control ? 'all' : 'data';
     $('nameField').hidden = !n;
     $('delayField').hidden = !l;
     $('name').value = n?.id || '';
@@ -120,6 +124,9 @@ function select(id) {
 
 function validation() {
   if (!$('timeout').validity.valid) return 'ACK 대기: 50~20,000 ms';
+  if (!$('seed').validity.valid) return '시드: 0~2147483647';
+  if (!$('end').validity.valid) return '종료: 1~120초 또는 빈칸';
+  if (s.duration && s.duration < lastPlan()) return '마지막 일정보다 늦게 종료하세요.';
   if (node(selected)) {
     const name = $('name').value.trim();
     if (!validName.test(name))
@@ -135,13 +142,43 @@ $('new').onclick = () => {
   remember();
   load({ ...presets.triangle, nodes: [], links: [], source: '', sink: '' });
 };
-$('example').onchange = () => {
-  const example = presets[$('example').value];
-  if (!example) return;
-  remember();
-  load({ ...example, duration: null, faults: [] });
-  $('example').value = '';
+$('examples').ontoggle = () => {
+  const rect = $('example').getBoundingClientRect();
+  $('examples').style.top = rect.bottom + 6 + 'px';
+  $('examples').style.left = Math.max(8, Math.min(innerWidth - 296, rect.right - 282)) + 'px';
 };
+$('examples').onclick = (e) => {
+  const name = e.target.closest('button')?.dataset.example;
+  if (!name || locked()) return;
+  $('examples').hidePopover();
+  remember();
+  load(examples[name]);
+};
+$('open').onclick = () => $('networkFile').click();
+$('networkFile').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const scenario = await api('network', JSON.parse(await file.text()));
+    if (locked()) return;
+    remember();
+    load(scenario);
+  } catch (error) { notice('망 파일을 확인하세요. ' + error.message); }
+};
+$('save').onclick = () => download(`${s.source}-${s.sink}.network.json`, { ...s, routing: mode });
+for (const id of ['seed', 'remember', 'end', 'control']) {
+  $(id).oninput = render;
+  $(id).onchange = () => {
+    if (!$(id).validity.valid) return;
+    remember();
+    if (id === 'end') s.duration = millis(id) || null;
+    if (id === 'seed') s.seed = +$(id).value;
+    if (id === 'control') link(selected).control = $(id).value === 'all';
+    if (id === 'remember') s.remember = $(id).value === 'keep';
+    render();
+  };
+}
 $('undo').onclick = () => {
   const prev = undo.pop();
   packetId = frame = null;
@@ -152,6 +189,9 @@ $('remove').onclick = () => {
   remember();
   s.links = s.links.filter((l) => linkId(l) !== selected && l.a !== selected && l.b !== selected);
   s.nodes = s.nodes.filter((n) => n.id !== selected);
+  s.faults = s.faults.filter((f) => Array.isArray(f.target)
+    ? !f.target.includes(selected) && f.target.length < s.nodes.length
+    : !f.target.split(':').includes(selected) && f.target !== selected);
   for (const [key, other] of [['source', 'sink'], ['sink', 'source']]) {
     if (s[key] === selected) s[key] = s.nodes.find((n) => n.id !== s[other])?.id || '';
   }
@@ -182,6 +222,9 @@ for (const key of ['name', 'delay', 'timeout']) {
         if (l.a === selected) l.a = name;
         if (l.b === selected) l.b = name;
       }
+      const rename = (id) => id === selected ? name : id;
+      for (const f of s.faults) f.target = Array.isArray(f.target) ? f.target.map(rename)
+        : f.target.split(':').map(rename).sort().join(':');
       if (s.source === selected) s.source = name;
       if (s.sink === selected) s.sink = name;
       rebuild(name);
@@ -239,7 +282,7 @@ graph.onclick = (e) => {
 };
 graph.onpointerdown = (e) => {
   const pick = e.target.closest('.node .pick');
-  if (!pick || tool || !e.isPrimary || e.button !== 0) return;
+  if (archive || !pick || tool || !e.isPrimary || e.button !== 0) return;
   drag = { point: node(pick.dataset.id), x: e.clientX, y: e.clientY, pointer: e.pointerId };
   pick.setPointerCapture(e.pointerId);
 };
@@ -284,15 +327,22 @@ $('inject').onclick = () => {
   if ($('when').value === 'plan') Object.assign(fault, { at: millis('at'), duration: millis('duration') });
   if (!$('valueField').hidden) fault.value = +$('value').value;
   if (fault.type === 'loss') fault.ackOnly = $('ackOnly').checked;
-  command('fault', { fault });
+  if (locked()) command('fault', { fault });
+  else {
+    remember();
+    s.faults.push(fault);
+    render();
+  }
 };
 $('active').onclick = (e) => {
   const fault = frame.faults.get(+e.target.dataset.clear);
   if (fault) command('clear', { target: fault.target });
 };
 $('run').onclick = () => {
+  if (draft) return command('relaunch', { scenario: s, mode });
   if (busy) return command('stop');
   select(selected);
+  $('when').value = 'now';
   command('start', { scenario: s, mode });
 };
 $('delivery').onchange = $('interval').oninput = $('amount').oninput = render;
@@ -312,7 +362,7 @@ function update(id, html) {
 function inspect(view, faults) {
   const group = selected === partition;
   const relevant = faults.filter((f) => group ? f.type === 'partition' : affects(f, selected));
-  update('observation', group ? '분리할 노드' : node(selected) ? nodeDetails(view, selected)
+  update('observation', !view ? '' : group ? '분리할 노드' : node(selected) ? nodeDetails(view, selected)
     : linkDetails(view, selected, link(selected), relevant));
   update('active', relevant.map((f) => {
     const target = f.type === 'partition' ? targetText(f.target) + ' · ' : '';
@@ -322,15 +372,17 @@ function inspect(view, faults) {
       : `<button data-clear="${f.fid}"${live() && !pending ? '' : ' disabled'}>${clear}</button>`}</p>`;
   }).join(''));
   const schedule = $('when').value === 'plan';
-  $('apply').hidden = !!past || (!group && relevant.some((f) => !f.duration && f.target === selected));
-  $('apply').disabled = !live() || !!pending;
+  $('apply').hidden = !!past || !!batchId || (!group && relevant.some((f) => !f.duration && f.target === selected));
+  $('apply').disabled = locked() && (!live() || !!pending);
   $('schedule').hidden = !schedule;
   $('inject').textContent = schedule ? '장애 예약' : '지금 적용';
   let invalid = '';
   if (!$('apply').hidden) {
     if (group && (!groupMembers().length || groupMembers().length === s.nodes.length)) invalid = '전체 중 일부 노드를 선택하세요.';
     else if (!$('valueField').hidden && !$('value').validity.valid) invalid = `1~${$('value').max} 사이의 정수를 입력하세요.`;
-    else if (schedule && (!$('at').validity.valid || millis('at') <= view.summary.elapsed)) invalid = '시작 시각은 현재보다 나중으로 정하세요.';
+    else if (schedule && (!$('at').validity.valid || millis('at') <= (view?.summary.elapsed ?? -1))) invalid = '시작 시각을 확인하세요.';
+    else if (schedule && s.duration && millis('at') + millis('duration') > s.duration) invalid = '실행 시간 안으로 정하세요.';
+    else if (schedule && s.faults.length >= 100) invalid = '장애 예약은 100개까지 가능합니다.';
     else if (schedule && !$('duration').validity.valid) invalid = '기간은 0.001초 이상입니다.';
   }
   $('inject').disabled = !!invalid;
@@ -341,7 +393,7 @@ function render() {
   const view = past || frame;
   const r = view?.summary;
   const frozen = locked();
-  const running = busy || past ? view : null;
+  const running = (busy && !draft) || past ? view : null;
   const start = pending?.path === 'start';
   const error = view?.error;
   const faults = running ? activeFaults(view) : [];
@@ -349,22 +401,37 @@ function render() {
   map.draw(running, first || selected, faults, error, trace, live() && !pending);
   $('highlight').textContent = trace ? `#${trace.id} · 통과한 링크 ${trace.links.size}` : '';
   $('history').hidden = $('tabs').hidden = !frame;
-  $('partition').hidden = !running;
-  $('partition').disabled = !live() || !!pending;
-  $('return').hidden = !past;
-  $('return').textContent = busy ? '실시간으로' : '편집으로';
+  $('partition').hidden = !!archive || !!batchId;
+  $('partition').disabled = s.nodes.length < 2 || (frozen && !live()) || !!pending;
+  $('return').hidden = !past && !archive;
+  $('return').textContent = archive ? '작업대로' : busy ? '실시간으로' : '편집으로';
   document.querySelector('main').classList.toggle('observing', !!running);
   if (view) {
     timeline(frame, past?.summary.elapsed, past?.horizon);
     eventList(view, trace, eventLimit);
-    $('scrub').disabled = !!pending;
+    $('scrub').disabled = !!pending || !!batchId;
   }
   $('status').textContent = start ? states.starting : pending?.path === 'stop' ? '중지 중'
     : error ? `${error.node} ${error.startup ? '기동 실패' : '실행 오류'}` : states[r?.status] || '실행 전';
   $('run').textContent = busy ? '중지' : '실행';
-  if (past) $('status').textContent = `다시 보기 ${seconds(r.elapsed)}초`;
-  $('run').disabled = !!past || !!pending || (!busy && !!validation());
-  for (const key of ['new', 'example', 'timeout', 'mode']) $(key).disabled = frozen;
+  if (past) $('status').textContent = `${archive ? '읽기 전용' : '다시 보기'} · ${seconds(r.elapsed)}초`;
+  if (draft) {
+    $('status').textContent = '실행 중 · 초안';
+    $('run').textContent = '중지 후 새로 실행';
+  }
+  if (batchId && busy) $('status').textContent = `${progress} · ${$('mode').selectedOptions[0].text} · ${states[r?.status] || states.starting}`;
+  $('run').disabled = !!past || !!pending || ((!busy || draft) && !!validation());
+  $('run').hidden = !!archive;
+  $('records').disabled = !!pending || busy;
+  $('draft').hidden = !busy || !!batchId || !!past;
+  $('draft').disabled = !!pending;
+  $('draft').textContent = draft ? '실행 화면으로' : '초안 편집';
+  $('copy').hidden = busy || !frame;
+  $('modes').hidden = frozen || !!draft;
+  $('modes').disabled = !!validation();
+  $('save').disabled = frozen || !!validation();
+  $('auto').textContent = s.duration && !s.sends ? `자동 전송 · ${s.interval} ms마다` : '';
+  for (const key of ['new', 'example', 'timeout', 'mode', 'seed', 'remember', 'end', 'open']) $(key).disabled = frozen;
   $('source').disabled = $('sink').disabled = frozen || s.nodes.length < 2;
   $('add').disabled = frozen || s.nodes.length >= 20;
   $('connect').disabled = frozen || s.nodes.length < 2 || s.links.length >= 60;
@@ -379,10 +446,17 @@ function render() {
     : tool === 'connect' ? (first ? `${first}에 연결할 노드를 선택하세요.` : '연결할 두 노드를 차례로 선택하세요.')
     : selected ? '빈 곳을 누르면 망 설정으로 돌아갑니다.'
     : '노드를 끌어 옮기거나, 노드와 링크를 눌러 편집하세요.';
-  $('edit').hidden = frozen;
+  $('edit').hidden = frozen || selected === partition;
   $('inspect').hidden = !running;
+  $('when').hidden = !frozen;
+  $('plan').hidden = frozen;
+  if (!frozen) plans();
   let invalid = frozen ? '' : validation();
-  if (running && selected) invalid = inspect(view, faults);
+  if (selected && (running || !frozen)) {
+    if (!running) $('when').value = 'plan';
+    const faultError = inspect(running, faults);
+    invalid ||= faultError;
+  }
   $('validation').textContent = invalid;
   const src = running?.nodes.get(s.source);
   $('route').textContent = error ? (error.startup ? '기동 실패' : '실행 오류')
@@ -393,6 +467,7 @@ function render() {
   $('repeat').hidden = $('delivery').value !== 'repeat';
   const repeat = !!r?.repeat;
   $('delivery').disabled = $('interval').disabled = $('amount').disabled = repeat || !!past;
+  $('send').hidden = !!archive;
   $('send').textContent = repeat ? '반복 중단' : '보내기';
   const badAmount = (!$('batch').hidden && !$('amount').validity.valid) || (!$('repeat').hidden && !$('interval').validity.valid);
   $('send').disabled = !live() || !!pending || (!repeat && (src.status !== 'running' || badAmount));
@@ -402,7 +477,7 @@ function render() {
 }
 
 async function api(path, body) {
-  const response = await fetch('/api/' + path, body && {
+  const response = await fetch('/api/' + path, body === undefined ? undefined : {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   const data = await response.json();
@@ -410,69 +485,199 @@ async function api(path, body) {
   return data;
 }
 
-async function command(path, body = {}) {
-  if (pending || past) return;
+function lastPlan() {
+  let end = 0;
+  for (const f of s.faults) end = Math.max(end, f.at + f.duration);
+  for (const item of s.sends || []) end = Math.max(end, item.at + 1);
+  return end;
+}
+function plans() {
+  const items = s.faults.map((f, i) => `<div>${seconds(f.at)}–${seconds(f.at + f.duration)}초
+    <b>${targetText(f.target)} · ${faultText(f)}</b><button data-remove="${i}">삭제</button></div>`);
+  if (s.sends?.length) items.push(`<div>전송 ${s.sends.reduce((n, x) => n + x.count, 0)}건
+    <details><summary>시각별 전송</summary>${s.sends.map((x, i) => `<div>${seconds(x.at)}초 · ${x.count}건
+    <button data-unsend="${i}">삭제</button></div>`).join('')}</details><button data-unsend="all">전송 일정 비우기</button></div>`);
+  update('plans', items.join(''));
+  $('scheduleFault').disabled = !s.nodes.length;
+  $('scheduleSend').disabled = !$('sendAt').validity.valid || !!validation() || $('delivery').value === 'repeat'
+    || ($('delivery').value === 'batch' && !$('amount').validity.valid) || (s.duration && millis('sendAt') >= s.duration);
+}
+$('plans').onclick = (event) => {
+  const { remove, unsend } = event.target.dataset;
+  if (remove == null && unsend == null) return;
+  remember();
+  if (remove != null) s.faults.splice(+remove, 1);
+  else if (unsend === 'all') delete s.sends;
+  else s.sends.splice(+unsend, 1);
+  render();
+};
+$('sendAt').oninput = render;
+$('scheduleSend').onclick = () => {
+  remember();
+  s.sends ??= [];
+  s.sends.push({ at: millis('sendAt'), count: $('delivery').value === 'batch' ? +$('amount').value : 1 });
+  s.sends.sort((a, b) => a.at - b.at);
+  render();
+};
+$('scheduleFault').onclick = () => {
+  if (!selected) select(s.links.length ? linkId(s.links[0]) : s.source);
+  $('type').focus();
+};
+$('modes').onclick = () => {
+  $('trialEnd').value = (s.duration || Math.max(6000, lastPlan() + 1000)) / 1000;
+  $('trialInterval').value = $('interval').value || s.interval;
+  $('autoSend').hidden = !!s.sends?.length;
+  $('trialInfo').textContent = `장애 ${s.faults.length}건 · 시드 ${s.seed} · ${s.sends?.length ? '예약한 전송만 실행' : '간격 반복'}`;
+  $('trials').showModal();
+};
+$('cancelTrials').onclick = () => $('trials').close();
+$('startTrials').onclick = () => {
+  if (['trialEnd', 'trialsCount', 'trialInterval'].some((id) => !$(id).reportValidity())) return;
+  const scenario = { ...s, duration: millis('trialEnd'), interval: +$('trialInterval').value };
+  if (!scenario.sends?.length) delete scenario.sends;
+  if (lastPlan() > scenario.duration) {
+    $('trialInfo').textContent = '마지막 일정보다 늦게 종료하세요.';
+    return;
+  }
+  $('trials').close();
+  workspace = { scenario: s, mode };
+  command('start', { mode: 'compare', scenario, repetitions: +$('trialsCount').value });
+};
+let savedDraft;
+$('draft').onclick = () => {
   clearTimeout(timer);
   request++;
-  pending = { path, ...body };
+  if (draft) {
+    savedDraft = { scenario: s, mode };
+    draft = false;
+    poll(true);
+  } else {
+    const next = savedDraft || { scenario: s, mode };
+    draft = true;
+    packetId = frame = null;
+    undo.length = 0;
+    load(next.scenario, next.mode);
+  }
+};
+function openRecord(key, at) {
+  if (!archive) workspace = { scenario: s, mode };
+  archive = key;
+  cursor = at;
+  frame = packetId = past = null;
+  eventLimit = 80;
+  poll();
+}
+async function copy(key) {
+  try {
+    const scenario = await api(`conditions?key=${key}`);
+    if (busy) return;
+    const previous = archive ? workspace : null;
+    archive = past = cursor = null;
+    if (previous) load(previous.scenario, previous.mode);
+    remember();
+    load(scenario);
+  } catch (e) { notice(e.message); }
+}
+const records = review(api, openRecord, copy);
+$('records').onclick = () => records.list();
+$('copy').onclick = () => copy(frame.summary.key);
+
+async function command(path, body = {}) {
+  if (pending || past || archive) return;
+  clearTimeout(timer);
+  request++;
+  pending = { path };
   notice();
   render();
   try {
-    const result = await api(path, { key: frame?.summary.key, ...body });
-    if (path === 'start') pending.key = result.key;
+    await api(path, { key: group, ...body });
+    if (path === 'start' || path === 'relaunch') {
+      draft = savedDraft = frame = packetId = null;
+      if (selected === partition) select();
+      eventLimit = 80;
+      $('when').value = 'now';
+    }
     if (body.fault?.duration) $('when').value = 'now';
   } catch (e) {
     notice(e.message);
+    pending = null;
+    render();
+    if (busy && !draft) poll();
+    return;
   }
   await poll();
 }
 
 async function poll(initial = false) {
+  clearTimeout(timer);
   const ticket = ++request;
   try {
     presets ??= await api('presets');
-    const query = frame ? `?${frame.summary.key}=${frame.index}` : '';
-    const state = await api('state' + query);
+    examples ??= await api('examples');
+    const query = new URLSearchParams({ limit: eventLimit });
+    if (archive) query.set('key', archive);
+    if (packetId) query.set('packet', packetId);
+    if (cursor != null && frame && !busy) {
+      query.set('key', frame.summary.key);
+      query.set('at', cursor);
+      const result = await api('view?' + query);
+      if (ticket !== request) return;
+      past = observe(result.view);
+      past.summary = { ...past.summary, elapsed: past.at, status: 'replay', repeat: null };
+      past.horizon = frame.summary.elapsed;
+      render();
+      return;
+    }
+    const state = await api('view?' + query);
     if (ticket !== request) return;
-    const batch = state.runs[0];
-    const changed = batch && frame?.summary.key !== batch.summary.key;
-    busy = state.busy;
+    const wasBatch = batchId;
+    const changed = frame?.summary.key !== state.view?.summary.key;
+    busy = !archive && state.busy;
+    group = state.group;
+    batchId = busy && state.batch;
+    pending = null;
     if ($('notice').textContent === '서버와 연결이 끊어졌습니다.') notice();
-    if (initial && !busy) load(presets.triangle);
-    const started = batch && pending?.key === batch.summary.key;
-    if (batch && (busy || started || !changed)) {
-      const redraw = changed || pending || batch.events.length || frame.summary.status !== batch.summary.status ||
-        frame.summary.repeat !== batch.summary.repeat || $('when').value === 'plan';
+    if (initial && !busy) load(savedDraft?.scenario || presets.triangle, savedDraft?.mode);
+    else if (wasBatch && !busy) {
+      frame = past = packetId = cursor = null;
+      load(workspace?.scenario || s, workspace?.mode || mode);
+      if (state.progress.every((status) => status === 'finished')) records.modes(wasBatch);
+      else records.list();
+    } else if (state.view) {
+      frame = observe(state.view);
+      if (batchId) progress = `${state.progress.indexOf(frame.summary.status) + 1}/${state.progress.length}`;
       if (changed) {
         past = packetId = null;
-        eventLimit = 80;
+        if (archive || initial || batchId || !s) load(frame.scenario, frame.summary.mode);
+        if (batchId) cursor = null;
+        if (archive) cursor ??= Math.max(0, frame.summary.elapsed - 1);
       }
-      frame = observe(frame, batch);
-      if (changed && !started) load(batch.scenario, batch.summary.mode);
-      if (frame.index < batch.count) {
-        timer = setTimeout(poll, 0);
-        return;
-      }
-      if ((!redraw || past) && busy) {
-        if (!past) timeline(frame);
-        timer = setTimeout(poll, 120);
-        return;
+      if (cursor != null) {
+        query.set('key', frame.summary.key);
+        query.set('at', cursor);
+        const result = await api('view?' + query);
+        if (ticket !== request) return;
+        const horizon = past?.horizon ?? frame.summary.elapsed;
+        past = observe(result.view);
+        past.summary = { ...past.summary, elapsed: past.at, status: 'replay', repeat: null };
+        past.horizon = horizon;
+        if (changed) timeline(frame);
       }
       if (!past && frame.summary.repeat) {
         $('delivery').value = 'repeat';
         $('interval').value = frame.summary.repeat;
       }
+      if (frame.summary.recordingError != null) notice(`${seconds(frame.summary.recordingError)}초에 기록 중단 · 저장 공간을 확인하세요.`);
+      if (!busy && !past && selected === partition) select();
+      else render();
     }
-    pending = null;
-    if (!busy && !past && selected === partition) select();
-    else render();
     document.querySelector('main').hidden = false;
     if (busy) timer = setTimeout(poll, 120);
   } catch (e) {
     if (ticket !== request) return;
     console.error(e);
-    notice('서버와 연결이 끊어졌습니다.');
-    timer = setTimeout(() => poll(initial), 1000);
+    notice(e.message);
+    if (!archive) timer = setTimeout(() => poll(initial), 1000);
   }
 }
 poll(true);

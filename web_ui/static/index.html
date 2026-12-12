@@ -12,14 +12,19 @@
       <h1>Network Systems Lab</h1>
       <div class="row files">
         <button id="new">새 망</button>
-        <select id="example" aria-label="예제">
-          <option value="">예제</option>
-          <option value="triangle">직통과 경유</option>
-          <option value="line">직선 중계</option>
-          <option value="dual">원본 이중 경로</option>
-        </select>
+        <button id="example" popovertarget="examples">예제 ▾</button>
+        <div id="examples" popover>
+          <button data-example="triangle"><b>직통과 경유</b>A – T 혼잡과 큐 초과</button>
+          <button data-example="line"><b>직선 중계</b>마지막 홉에서 ACK만 손실</button>
+          <button data-example="dual"><b>원본 이중 경로</b>R1 정지와 링크 단절</button>
+        </div>
+        <button id="open">망 열기</button><button id="save">망 저장</button>
+        <input type="file" id="networkFile" accept=".json" hidden>
       </div>
       <div class="row launch">
+        <button id="records">실행 기록</button>
+        <button id="copy" hidden>조건 복사</button>
+        <button id="draft" hidden>초안 편집</button>
         <button id="return" hidden>실시간으로</button>
         <output id="status">실행 전</output>
         <button id="run" disabled>실행</button>
@@ -61,18 +66,24 @@
             </select>
           </label>
           <label>ACK 대기 <span><input id="timeout" type="number" min="50" max="20000" required /> ms</span></label>
-          <p>종료 <span>수동 중지</span></p>
+          <label>시드 <input id="seed" type="number" min="0" max="2147483647" required></label>
+          <label>재시작 시 <select id="remember"><option value="keep">처리 ID 유지</option><option value="reset">기억 초기화</option></select></label>
+          <label>종료 <span><input id="end" type="number" min="1" max="120" step="0.001" placeholder="수동 중지"> 초</span></label>
+          <div id="auto"></div>
+          <button id="modes">세 방식 비교</button>
         </section>
         <section id="detail" hidden>
           <div class="row"><h2 id="target"></h2><button id="back">망 설정</button></div>
           <div id="edit">
             <label id="nameField">이름 <input id="name" maxlength="10" autocomplete="off" /></label>
             <label id="delayField">지연 <span><input id="delay" type="number" min="1" max="1000" required /> ms</span></label>
+            <label id="plane">장애 적용<select id="control"><option value="data">데이터·ACK만</option><option value="all">이웃 제어 메시지도 포함</option></select></label>
             <button id="remove"></button>
           </div>
           <div id="inspect" hidden>
             <div id="observation"></div>
             <div id="active"></div>
+          </div>
             <fieldset id="apply">
               <div id="group" hidden></div>
               <div class="row fault-controls">
@@ -89,7 +100,6 @@
                 <label>기간 <input id="duration" type="number" min="0.001" step="0.001" value="3" required />초</label>
               </div>
             </fieldset>
-          </div>
         </section>
         <div id="validation" role="alert"></div>
         <section class="route">
@@ -115,6 +125,12 @@
           <output id="packet"></output>
         </div>
       </section>
+      <section id="plan">
+        <div class="row"><h2>일정</h2><label>시작 <input id="sendAt" type="number" min="0" step="0.001" required value="1"> 초</label>
+          <button id="scheduleSend">전송 예약</button><button id="scheduleFault">장애 예약</button>
+          <span>노드나 링크를 선택해 장애를 예약하세요.</span></div>
+        <div id="plans"></div>
+      </section>
       <section id="history" hidden>
         <section class="timeline" aria-label="시간축">
           <div class="row"><h2>시간축</h2><strong id="clock"></strong><span>점선 예약　실선 적용</span></div>
@@ -133,5 +149,19 @@
         </section>
       </section>
     </main>
+    <dialog id="review" aria-labelledby="reviewTitle">
+      <div class="row heading"><h2 id="reviewTitle">실행 기록</h2><button id="closeReview">닫기</button></div>
+      <div id="reviewError" role="alert"></div><div id="content"></div>
+      <input id="traceFile" type="file" accept=".json" hidden>
+    </dialog>
+    <dialog id="trials" aria-labelledby="trialTitle">
+      <h2 id="trialTitle">세 방식 비교</h2>
+      <p>고정 경로 → 거리 벡터 → 링크 상태 순으로 같은 망과 시드, 일정을 씁니다.</p>
+      <label>실행 시간 <span><input id="trialEnd" type="number" min="1" max="120" step="0.001" required> 초</span></label>
+      <label id="autoSend">전송 간격 <span><input id="trialInterval" type="number" min="100" max="10000" required> ms</span></label>
+      <label>방식별 반복 <span><input id="trialsCount" type="number" min="1" max="10" required value="1"> 회</span></label>
+      <p id="trialInfo"></p>
+      <div class="row"><button id="cancelTrials">취소</button><button id="startTrials">비교 실행</button></div>
+    </dialog>
   </body>
 </html>

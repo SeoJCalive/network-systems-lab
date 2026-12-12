@@ -2,6 +2,8 @@ import { seconds, pathText, faultText, targetText, packetButton } from './copy.j
 
 const $ = (id) => document.getElementById(id);
 const labels = {
+  drain: '신규 전송 중단', drained: '전송 대기 종료', skipped: '출발 노드 중지 · 전송 건너뜀',
+  release: '해제 요청', repeat: '반복 시작', repeatStop: '반복 중단',
   ready: '기동', exit: '종료', pause: '일시 정지', resume: '재개', open: 'TCP 연결', close: 'TCP 끊김',
   unreachable: '도달 불가', send: '전송', receive: '수신', duplicate: '중복 억제', ack: 'ACK 수신',
   timeout: 'ACK 시간 초과', exhausted: '재전송 소진', redelivery: '다시 도착', error: '실행 오류',
@@ -19,6 +21,7 @@ function row(e, trace) {
     const inbound = ['receive', 'duplicate', 'ack'].includes(e.kind);
     where = inbound ? `${e.peer} → ${e.node}` : `${e.node} → ${e.peer}`;
   }
+  if (e.kind === 'drained' && e.remaining.length) text = `대기 시간 초과 · 미완료 ${e.remaining.length}건`;
   if (e.kind === 'deliver') text = `도착 · ${e.ms} ms`;
   if (e.kind === 'retry') text = `재시도 ${e.attempt}`;
   if (e.kind === 'route') text = `경로 · ${pathText(e.path)}`;
@@ -53,9 +56,10 @@ export function eventList(view, trace, limit) {
 function schedule(entry) {
   const { at, duration, start, end, missed, requested } = entry;
   const plan = duration ? `예약 ${seconds(at)}–${seconds(at + duration)}초` : '즉시';
-  const actual = missed ? '놓침' : start != null ? `적용 ${seconds(start)}${end != null ? '–' + seconds(end) : ''}초`
+  const actual = missed ? (entry.unconfirmed ? '적용 확인 전 종료' : '놓침') : start != null ? `적용 ${seconds(start)}${end != null ? '–' + seconds(end) : ''}초`
     : requested != null ? '적용 중' : '대기';
-  return `<div><b>${targetText(entry.target)} · ${faultText(entry)}</b><span>${plan}</span><span>${actual}</span></div>`;
+  const error = duration && start != null ? ` · 시작 ${start - at >= 0 ? '+' : ''}${start - at} ms` : '';
+  return `<div><b>${targetText(entry.target)} · ${faultText(entry)}</b><span>${plan}</span><span>${actual}${error}</span></div>`;
 }
 
 export function timeline(frame, cursor, elapsed = frame.summary.elapsed) {
@@ -83,7 +87,7 @@ export function timeline(frame, cursor, elapsed = frame.summary.elapsed) {
   if ($('scheduleList').innerHTML !== scheduleHtml) $('scheduleList').innerHTML = scheduleHtml;
   const arrivals = frame.arrivals;
   const chart = $('latency');
-  const key = `${frame.summary.key}:${arrivals.length}`;
+  const key = `${frame.summary.key}:${frame.summary.deliver}`;
   if (chart.dataset.series !== key) {
     const top = Math.max(100, Math.ceil(arrivals.reduce((max, e) => Math.max(max, e.ms), 0) / 100) * 100);
     const points = arrivals.map((e) => `${e.t},${100 - e.ms * 100 / top}`);
