@@ -10,6 +10,7 @@ import time
 from collections import defaultdict
 
 from .routing import ROUTERS
+from .scenario import flows
 from .faults import FAULTS
 
 
@@ -40,7 +41,24 @@ class Node:
         self.peers = {}
         self.attempt = 0
         self.advertising = set()
-        self.router = ROUTERS[config['mode']](name, self.s, self.advertise, self.emit)
+        self.flows = {f['id']: f for f in flows(self.s)}
+        router = ROUTERS[config['mode']]
+        groups = defaultdict(list)
+        for fid, flow in self.flows.items():
+            groups[tuple(flow[k] for k in router.scope)].append(fid)
+        self.routers = {ids[0]: self.routing(router, ids) for ids in groups.values()}
+        self.forwarding = {fid: self.routers[ids[0]] for ids in groups.values() for fid in ids}
+        self.costs = {}
+
+    def routing(self, router, ids):
+        # The first ID in each group is the wire key shared by all workers.
+        flow = self.flows[ids[0]]
+        def publish(kind, destination, **data):
+            targets = [i for i in ids if self.flows[i]['destination'] == destination]
+            self.emit(kind, flows=targets, destination=destination, **data)
+        def advertise(peer, msg):
+            self.advertise(peer, dict(msg, group=ids[0]))
+        return router(self.name, dict(self.s, source=flow['source'], sink=flow['destination']), advertise, publish)
 
     def task(self, coroutine):
         task = asyncio.create_task(coroutine)
@@ -68,11 +86,13 @@ class Node:
         now = time.monotonic()
         costs = {peer: self.profiles[peer]['ms'] + self.profiles[peer]['service']
                  for peer, seen in self.last.items() if now - seen < 0.55}
-        for peer in self.router.costs.keys() - costs.keys():
+        for peer in self.costs.keys() - costs.keys():
             self.emit('unreachable', peer=peer)
-        for peer in costs.keys() - self.router.costs.keys():
+        for peer in costs.keys() - self.costs.keys():
             self.emit('reachable', peer=peer)
-        self.router.update(costs)
+        self.costs = costs
+        for router in self.routers.values():
+            router.update(costs)
 
     def disconnect(self, peer):
         self.streams.pop(peer).close()
@@ -108,14 +128,14 @@ class Node:
                 stamp = time.monotonic()
                 msg = json.loads(raw)
                 self.last[peer] = stamp
-                if peer not in self.router.costs:
+                if peer not in self.costs:
                     self.refresh()
                 if msg['kind'] == 'hello':
                     continue
                 if msg['kind'] in ('DATA', 'ACK'):
                     self.receive(peer, msg, stamp)
                 else:
-                    self.router.receive(peer, msg)
+                    self.routers[msg['group']].receive(peer, msg)
         except (OSError, asyncio.TimeoutError, ValueError):
             pass  # Refused, timed out or an incomplete line on a broken stream.
         finally:
@@ -145,8 +165,9 @@ class Node:
             if peers:
                 peer = peers[tick % len(peers)]
                 if self.profiles[peer].get('control'):
-                    for message in self.router.refresh():
-                        self.advertise(peer, message)
+                    for router in self.routers.values():
+                        for message in router.refresh():
+                            router.send(peer, message)
             await asyncio.sleep(.15)
 
     def release(self, peer, queue, now):
@@ -163,7 +184,7 @@ class Node:
         p = self.profiles[peer]
         info = dict(peer=peer, frame=msg['kind'])
         if 'id' in msg:
-            info.update(id=msg['id'], hop=msg['hop'])
+            info.update(id=msg['id'], hop=msg['hop'], flow=msg['flow'])
         def dropped(reason, **details):
             if token:
                 self.advertising.discard(token)
@@ -175,16 +196,20 @@ class Node:
         queue = self.queue[peer]
         if queue:
             self.release(peer, queue, now)
-        if len(queue) >= 4:
+        if len(queue) >= p.get('slots', 4):
             dropped('overflow')
             return
-        ready = (queue[-1][0] if queue else now) + p['service'] / 1000
+        start = queue[-1][0] if queue else now
+        ready = start + p['service'] / 1000
+        loop = asyncio.get_running_loop()
         if ready > now:
-            queue.append((ready, dict(id=msg.get('id'), frame=msg['kind'])))
+            slot = dict(id=msg.get('id'), frame=msg['kind'])
+            if 'flows' in self.s:
+                slot['flow'] = msg.get('flow')
+            queue.append((ready, slot))
             self.emit('queue', peer=peer, slots=[item for _, item in queue])
-            asyncio.get_running_loop().call_later(ready - now, self.release, peer, queue, ready)
-        delay = ready - now + p['ms'] / 1000
-        self.emit('flight', **info, ms=round(delay * 1000))
+        self.emit('flight', **info, wait=round((start-now)*1000, 2), service=p['service'],
+                  ms=round((ready-now)*1000 + p['ms']))
 
         def transmit():
             if token:
@@ -197,32 +222,44 @@ class Node:
                 send(stream, msg)
                 self.emit('tx', **info)
 
-        for kind, fault in p.get('effects', ()):
-            transmit = FAULTS[kind].transmit(self, peer, msg, fault, transmit)
+        def propagate():
+            if self.streams.get(peer) is not stream:
+                dropped('closed', inFlight=True)
+                return
+            if ready > now:
+                self.release(peer, queue, ready)
+                self.emit('served', **info)
+            callback = transmit
+            for kind, fault in p.get('effects', ()):
+                callback = FAULTS[kind].transmit(self, peer, msg, fault, callback)
+            loop.call_later(p['ms'] / 1000, callback)
 
-        asyncio.get_running_loop().call_later(delay, transmit)
+        if ready > now:
+            loop.call_at(ready, propagate)
+        else:
+            propagate()
 
     def receive(self, peer, msg, stamp):
-        seq = msg['id']
+        seq, flow = msg['id'], msg['flow']
         if msg['kind'] == 'ACK':
-            self.emit('ack', id=seq, peer=peer, hop=msg['hop'], stamp=stamp)
+            self.emit('ack', flow=flow, id=seq, peer=peer, hop=msg['hop'], stamp=stamp)
             if seq in self.pending and tuple(msg['hop']) in self.pending[seq][1]:
                 self.pending[seq][0].set()
             return
         duplicate = not self.seen.execute('INSERT OR IGNORE INTO seen VALUES (?)', (seq,)).rowcount
-        self.emit('duplicate' if duplicate else 'receive', id=seq, peer=peer, hop=msg['hop'], stamp=stamp)
-        self.transport(peer, dict(kind='ACK', id=seq, hop=msg['hop']))
+        self.emit('duplicate' if duplicate else 'receive', flow=flow, id=seq, peer=peer, hop=msg['hop'], stamp=stamp)
+        self.transport(peer, dict(kind='ACK', flow=flow, id=seq, hop=msg['hop']))
         if duplicate:
             return
         msg['path'].append(self.name)
-        if self.name == self.s['sink']:
-            self.emit('deliver', id=seq, path=msg['path'],
+        if self.name == self.flows[flow]['destination']:
+            self.emit('deliver', flow=flow, id=seq, path=msg['path'],
                       stamp=stamp, ms=round((stamp - msg['sent']) * 1000))
         else:
             self.task(self.forward(msg))
 
     async def forward(self, msg):
-        seq = msg['id']
+        seq, flow = msg['id'], msg['flow']
         ack, attempted = asyncio.Event(), set()
         hops = set()
         self.pending[seq] = (ack, hops)
@@ -230,35 +267,35 @@ class Node:
         try:
             for attempt in range(4):
                 if attempt:
-                    self.emit('retry', id=seq, attempt=attempt)
-                route = self.router.choose(msg['path'], avoid=previous)
+                    self.emit('retry', flow=flow, id=seq, attempt=attempt)
+                route = self.forwarding[flow].choose(msg['path'], previous, self.flows[flow]['destination'])
                 peer = route[1] if len(route) > 1 else None
                 if peer:
                     previous = peer
                     attempted.add(peer)
-                self.emit('pending', id=seq, peer=peer, attempt=attempt, peers=sorted(attempted))
+                self.emit('pending', flow=flow, id=seq, peer=peer, attempt=attempt, peers=sorted(attempted))
                 if peer:
                     self.attempt += 1
                     hop = (self.name, self.generation, peer, self.peers[peer], self.attempt)
                     hops.add(hop)
                     self.transport(peer, dict(msg, hop=hop))
                 else:
-                    self.emit('drop', id=seq, reason='no route')
+                    self.emit('drop', flow=flow, id=seq, reason='no route')
                 try:
                     await asyncio.wait_for(ack.wait(), self.s['timeout'] / 1000)
                     return
                 except asyncio.TimeoutError:
-                    self.emit('timeout', id=seq, peer=previous)
-            self.emit('exhausted', id=seq)
+                    self.emit('timeout', flow=flow, id=seq, peer=previous)
+            self.emit('exhausted', flow=flow, id=seq)
         finally:
             del self.pending[seq]
-            self.emit('settled', id=seq)
+            self.emit('settled', flow=flow, id=seq)
 
-    def originate(self, seq):
+    def originate(self, seq, flow):
         self.seen.execute('INSERT INTO seen VALUES (?)', (seq,))
         stamp = time.monotonic()
-        self.emit('send', id=seq, stamp=stamp)
-        self.task(self.forward(dict(kind='DATA', id=seq, sent=stamp, path=[self.name])))
+        self.emit('send', flow=flow, id=seq, stamp=stamp)
+        self.task(self.forward(dict(kind='DATA', flow=flow, id=seq, sent=stamp, path=[self.name])))
 
     async def run(self, listener, commands):
         async with await asyncio.start_server(self.connection, sock=listener):
@@ -273,8 +310,8 @@ class Node:
                 cmd = json.loads(raw)
                 if cmd.get('key') != self.key:
                     continue
-                if 'packet' in cmd and self.name == self.s['source']:
-                    self.originate(cmd['packet'])
+                if 'packet' in cmd and self.name == self.flows[cmd['flow']]['source']:
+                    self.originate(cmd['packet'], cmd['flow'])
                 if 'observe' in cmd:
                     peer = cmd['observe']
                     self.emit('signal', peer=peer, pauseId=cmd['pauseId'], seenAt=self.last.get(peer))

@@ -22,8 +22,16 @@ def command(lab):
         if lab.comparing:
             raise ValueError('Comparison is read-only')
         run = lab.runs[0]
-        if line == 'send':
-            run.send_packets()
+        if line.split()[0] in ('send', 'repeat', 'stop'):
+            action, *args = line.split()
+            flow = args[0] if args else None
+            value = int(args[1]) if len(args) > 1 else None
+            if action == 'stop':
+                run.stop_repeat(flow)
+            elif action == 'repeat':
+                run.send_packets(interval=500 if value is None else value, flow=flow)
+            else:
+                run.send_packets(count=1 if value is None else value, flow=flow)
             return
         if line.startswith('clear '):
             run.clear(line.split(maxsplit=1)[1])
@@ -59,7 +67,7 @@ async def viewer(args):
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, lambda: asyncio.create_task(lab.close()))
     if sys.stdin.isatty():
-        print('send | ' + ' / '.join(FAULTS) + ' (JSON) | clear A:T | quit')
+        print('send [flow [count]] | repeat flow ms | stop flow | ' + ' / '.join(FAULTS) + ' (JSON) | clear A:T | quit')
         loop.add_reader(sys.stdin, command, lab)
     try:
         for run in lab.runs:

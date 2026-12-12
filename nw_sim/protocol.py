@@ -1,4 +1,4 @@
-"""One destination per experiment. Only the fixed planner reads the initial graph."""
+"""Only the fixed planner reads the initial graph."""
 import heapq
 
 
@@ -21,12 +21,14 @@ def shortest(graph, src, dst):
 
 class Router:
     """Shared publication and loop rejection; modes own their evidence and advertisements."""
+    scope = ('destination',)
+
     def __init__(self, name, s, send, emit):
         self.name, self.sink = name, s['sink']
         self.send, self.emit = send, emit
         self.costs = {}
         self.offers = {}
-        self.path = []
+        self.routes = {}
         self.offer = None
         self.compute()
 
@@ -47,16 +49,18 @@ class Router:
     def refresh(self):
         return [self.offer] if self.offer else []
 
-    def publish(self, path, **table):
-        self.emit('table', costs=self.costs, path=path, **table)
-        if path != self.path:
-            self.path = path
-            self.emit('route', path=path)
+    def publish(self, path, destination=None, **table):
+        dst = destination or self.sink
+        self.emit('table', destination=dst, costs=self.costs, path=path, **table)
+        if path != self.routes.get(dst, []):
+            self.routes[dst] = path
+            self.emit('route', destination=dst, path=path)
 
     def advertise(self, msg, refresh):
         for peer in self.costs if msg != self.offer else refresh:
             self.send(peer, msg)
         self.offer = msg
 
-    def choose(self, trace, avoid=None):
-        return self.path if not set(self.path[1:]).intersection(trace) else []
+    def choose(self, trace, avoid=None, destination=None):
+        path = self.routes.get(destination or self.sink, [])
+        return path if not set(path[1:]).intersection(trace) else []

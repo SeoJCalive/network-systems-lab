@@ -15,7 +15,7 @@ from collections import Counter
 from copy import deepcopy
 
 from .history import DEFAULT_DB, History, totals
-from .scenario import MODES, PRESETS, number, profiles, require, validate, validate_fault
+from .scenario import MODES, PRESETS, flows, number, profiles, require, validate, validate_fault
 from .worker import send
 from .faults import FAULTS
 
@@ -43,8 +43,9 @@ class Run:
         self.configured = {}
         self.ready = set()
         self.sequence = 0
-        self.repeat = None
-        self.next_send = 0
+        self.flows = {f['id']: f for f in flows(self.scenario)}
+        self.first = next(iter(self.flows))
+        self.clocks = {}
         self.history = history or History()
         self.batch = batch
         self.recording_error = None
@@ -79,7 +80,8 @@ class Run:
         seq = details.get('id')
         if seq is not None:
             generation = details.setdefault('generation', self.generations[node])
-            if kind in ('dispatch', 'receive') and node != self.scenario['sink']:
+            flow = details.setdefault('flow', self.first)
+            if kind in ('dispatch', 'receive') and node != self.flows[flow]['destination']:
                 self.waiting.add((node, generation, seq))
             elif kind == 'settled':
                 self.waiting.discard((node, generation, seq))
@@ -110,7 +112,8 @@ class Run:
     def summary(self):
         faults = [dict(f, applied=f['fid'] in self.applied) for f in self.manual.values()]
         return dict(key=self.key, mode=self.mode, status=self.status, elapsed=self.elapsed,
-                    controller=os.getpid(), faults=faults, repeat=self.repeat, batch=self.batch,
+                    controller=os.getpid(), faults=faults, repeat=self.clocks.get(self.first, {}).get('interval'),
+                    repeats={k: v['interval'] for k, v in self.clocks.items()}, batch=self.batch,
                     recordingError=self.recording_error, reserved=sum(f['at'] + f['duration'] > self.elapsed
                         for f in self.scheduled), timing=1, **totals(self.events.state))
 
@@ -177,33 +180,90 @@ class Run:
             if dead in (frame[:2], frame[2:4]):
                 del self.inflight[frame]
 
-    def source_ready(self):
-        src = self.scenario['source']
+    @property
+    def next_send(self):
+        return self.clocks[self.first]['at']
+
+    @next_send.setter
+    def next_send(self, value):
+        self.clocks[self.first]['at'] = value
+
+    def flow_id(self, flow):
+        if flow is None:
+            return self.first
+        require(isinstance(flow, str) and flow in self.flows, 'Unknown flow')
+        return flow
+
+    def source_ready(self, flow=None):
+        src = self.flows[self.flow_id(flow)]['source']
         return src in self.ready and src in self.channels and src not in self.paused and src not in self.manual
 
-    def send_packets(self, count=1, interval=None):
-        require(self.status == 'running' and not self.stop.is_set() and self.source_ready(), '출발 노드가 실행 중이 아닙니다.')
+    def stop_repeat(self, flow=None):
+        fid = self.flow_id(flow)
+        self.clocks.pop(fid, None)
+        self.log('', 'repeatStop', flow=fid)
+        self.wake.set()
+
+    def send_packets(self, count=1, interval=None, flow=None):
+        fid = self.flow_id(flow)
+        require(self.status == 'running' and not self.stop.is_set() and self.source_ready(fid), '출발 노드가 실행 중이 아닙니다.')
         number({'count': count}, 'count', 1, 20)
+        now = self.elapsed
         if interval is not None:
             number({'interval': interval}, 'interval', 100, 10000)
-            require(count == 1, 'Expected a single packet per interval')
-            self.repeat = interval
-            self.next_send = self.elapsed + interval
-            self.log('', 'repeat', interval=interval)
+            require(count == 1 and fid not in self.clocks, 'Expected one active interval per flow')
+            self.clocks[fid] = dict(interval=interval, at=now + interval)
+            self.log('', 'repeat', flow=fid, interval=interval)
             self.wake.set()
-        self.slot(self.elapsed, count, 'repeat' if interval else 'manual')
+        self.slot(fid, now, count, 'repeat' if interval else 'manual')
 
-    def slot(self, at, count, origin, reason=None):
-        slot = dict(at=at, count=count, origin=origin)
+    def slot(self, flow, at, count, origin, reason=None):
+        slot = dict(flow=flow, at=at, count=count, origin=origin)
         self.log('', 'slot', **slot)
-        if reason or not self.source_ready():
+        if reason or not self.source_ready(flow):
             self.log('', 'skipped', **slot, reason=reason or 'source')
             return
-        writer = self.channels[self.scenario['source']][0]
+        src = self.flows[flow]['source']
+        writer = self.channels[src][0]
         for _ in range(count):
             self.sequence += 1
-            self.log(self.scenario['source'], 'dispatch', id=self.sequence)
-            send(writer, dict(key=self.key, packet=self.sequence))
+            self.log(src, 'dispatch', flow=flow, id=self.sequence)
+            send(writer, dict(key=self.key, packet=self.sequence, flow=flow))
+
+    def traffic(self):
+        sends = {fid: [] for fid in self.flows}
+        for item in self.scenario.get('sends', ()):
+            sends[item.get('flow', self.first)].append(item)
+        for fid, flow in self.flows.items():
+            p = flow['pattern']
+            if p['type'] == 'repeat':
+                self.clocks[fid] = p.copy()
+                self.log('', 'repeat', flow=fid, at=p['at'], interval=p['interval'], automatic=True)
+            elif p['type'] != 'manual':
+                sends[fid].append(dict(at=p['at'], count=p.get('count', 1)))
+            sends[fid].sort(key=lambda item: -item['at'])
+        return sends
+
+    def dispatch_due(self, sends, now, deadlines, finished):
+        for fid, items in sends.items():
+            while items and now >= items[-1]['at']:
+                item = items.pop()
+                late = finished or (items and item['at'] < items[-1]['at'] <= now)
+                self.slot(fid, item['at'], item['count'], 'schedule', 'late' if late else None)
+            if items:
+                deadlines.append(items[-1]['at'])
+            clock = self.clocks.get(fid)
+            if clock:
+                until = clock.get('until', self.scenario['duration'] or float('inf'))
+                while clock['at'] <= now and clock['at'] < until:
+                    at = clock['at']
+                    clock['at'] += clock['interval']
+                    late = finished or now >= until or clock['at'] <= now
+                    self.slot(fid, at, 1, 'interval', 'late' if late else None)
+                if now >= until:
+                    self.stop_repeat(fid)
+                else:
+                    deadlines.append(min(clock['at'], until))
 
     def identify(self, fault):
         self.fault_id += 1
@@ -324,13 +384,19 @@ class Run:
 
     async def drain(self):
         self.status = 'draining'
-        self.repeat = None
+        self.clocks.clear()
         self.log('', 'drain')
         deadline = time.monotonic() + self.drain_seconds
         while (self.inflight or self.waiting) and time.monotonic() < deadline:
             await asyncio.sleep(.005)
         remaining = {seq for _, _, seq in self.waiting} | {frame[-1] for frame in self.inflight}
-        self.log('', 'drained', remaining=sorted(remaining))
+        by_flow = Counter()
+        for seq in remaining:
+            row = self.history.db.execute('''SELECT flow FROM events INDEXED BY by_packet
+                WHERE run=? AND packet=? AND kind='dispatch' LIMIT 1''', (self.key, seq)).fetchone()
+            if row:
+                by_flow[row[0]] += 1
+        self.log('', 'drained', remaining=sorted(remaining), byFlow=by_flow)
 
     async def execute(self):
         name = ''
@@ -352,17 +418,13 @@ class Run:
                             raise RuntimeError('Worker failed to start')
                     await asyncio.sleep(.01)
             self.history.db.execute('UPDATE runs SET created=? WHERE key=?', (time.time(), self.key))
-            if self.scenario['duration'] is not None and 'sends' not in self.scenario:
+            if any(f['pattern']['type'] != 'manual' for f in self.flows.values()):
                 # Keep the original route-convergence warm-up outside the timed load.
                 await asyncio.sleep(.16)
             self.start = time.monotonic()
             self.status = 'running'
             end = self.scenario['duration']
-            sends = sorted(self.scenario.get('sends', []), key=lambda item: -item['at'])
-            if end is not None and 'sends' not in self.scenario:
-                self.repeat = self.scenario['interval']
-                self.next_send = 0
-                self.log('', 'repeat', interval=self.repeat, automatic=True)
+            sends = self.traffic()
             previous = -1
             while not self.stop.is_set():
                 self.wake.clear()
@@ -381,18 +443,7 @@ class Run:
                     break
                 now = self.elapsed
                 finished = end is not None and now >= end
-                while sends and now >= sends[-1]['at']:
-                    item = sends.pop()
-                    late = finished or (sends and item['at'] < sends[-1]['at'] <= now)
-                    self.slot(item['at'], item['count'], 'schedule', 'late' if late else None)
-                if sends:
-                    deadlines.append(sends[-1]['at'])
-                if self.repeat:
-                    while self.next_send <= now and (end is None or self.next_send < end):
-                        at = self.next_send
-                        self.next_send += self.repeat
-                        self.slot(at, 1, 'interval', 'late' if finished or self.next_send <= now else None)
-                    deadlines.append(self.next_send)
+                self.dispatch_due(sends, now, deadlines, finished)
                 if finished:
                     break
                 # Absolute monotonic deadlines, with an independent process-health watchdog.
@@ -410,7 +461,7 @@ class Run:
             self.status = 'error'
         finally:
             self.end = self.elapsed
-            self.repeat = None
+            self.clocks.clear()
             self.manual.clear()
             await asyncio.gather(*(self.terminate(n) for n in list(self.processes)))
             directory.cleanup()

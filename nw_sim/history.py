@@ -14,25 +14,29 @@ from .metrics import METRICS, BY_EVENT
 from .routing import evidence
 from pathlib import Path
 
-from .scenario import MODES, edge, require, validate, validate_fault
+from .scenario import MODES, edge, flows, require, validate, validate_fault
 
 DEFAULT_DB = Path.home() / '.local/share/network-systems-lab/history.sqlite3'
 HIDDEN = {'table', 'queue', 'pending', 'settled', 'control', 'flight', 'tx', 'reachable', 'dispatch', 'classify'}
-HIDDEN.update({'slot', 'signal', 'restoring'})
+HIDDEN.update({'slot', 'signal', 'restoring', 'served'})
 COUNTERS = tuple(k for k, m in METRICS.items() if m.event)
 EVENTS = HIDDEN | BY_EVENT.keys() | {'ready', 'exit', 'pause', 'resume', 'open', 'close', 'unreachable',
     'receive', 'error', 'timeout', 'plan', 'fault', 'applied', 'restore', 'missed', 'drain', 'release', 'repeat', 'repeatStop'}
 
 
 def worker(status='starting'):
-    return dict(status=status, path=[], sockets={}, queues={}, overflow={}, pending={}, seen=[], processed=0, last=None)
+    return dict(status=status, path=[], tables={}, sockets={}, queues={}, overflow={}, pending={},
+                seen=[], seenFlows={}, processed=0, last=None)
 
 
 def initial(s):
     links = {edge(l['a'], l['b']): {n: dict(DATA=0, ACK=0, control=0, drop=0) for n in (l['a'], l['b'])}
              for l in s['links']}
+    by_flow = {f['id']: dict(source=f['source'], destination=f['destination'], routed=False,
+                             counts=dict.fromkeys(COUNTERS, 0)) for f in flows(s)}
     return dict(nodes={n['id']: worker() for n in s['nodes']}, links=links, connections={},
-                faults={}, counts=dict.fromkeys(COUNTERS, 0), total=0, source=s['source'], routed=False)
+                byFlow=by_flow, first=next(iter(by_flow)), faults={}, counts=dict.fromkeys(COUNTERS, 0),
+                total=0, source=s['source'], routed=False)
 
 
 def apply(state, e):
@@ -41,8 +45,29 @@ def apply(state, e):
     n, peer, seq = nodes.get(name), e.get('peer'), e.get('id')
     if n and kind not in ('pause', 'resume', 'exit', 'error'):
         n['last'] = t
-    for key, add in BY_EVENT.get(kind, ()):
-        counts[key] += add(state, e)
+    groups = state['byFlow']
+    first = state['first']
+    fid = e.get('flow', first)
+    group = groups[fid]
+    targets = e.get('flows', [fid])
+    if kind == 'route':
+        for target in targets:
+            part = groups[target]
+            if name == part['source']:
+                for key, add in BY_EVENT[kind]:
+                    value = add(part, e)
+                    part['counts'][key] += value
+                    counts[key] += value
+                part['routed'] = True
+    else:
+        for key, add in BY_EVENT.get(kind, ()):
+            value = add(state, e)
+            counts[key] += value
+            if len(groups) == 1 or 'flow' in e:
+                group['counts'][key] += value
+            elif kind == 'drained':
+                for target, value in e.get('byFlow', {}).items():
+                    groups[target]['counts'][key] += value
     if 'fault' in e:
         fault = e['fault']
         f = state['faults'].setdefault(str(fault['fid']), fault.copy())
@@ -65,11 +90,13 @@ def apply(state, e):
     elif kind == 'signal' and nodes[peer].get('pauseId') == e['pauseId']:
         nodes[peer]['signals'][name] = e['seenAt']
     elif kind == 'table':
-        n.update(table=e, path=e['path'])
-    elif kind == 'route':
+        for target in targets:
+            n['tables'][target] = e
+        if first in targets:
+            n.update(table=e, path=e['path'])
+    elif kind == 'route' and first in targets:
         n['path'] = e['path']
         if name == state['source']:
-
             state['routed'] = True
     elif kind == 'open':
         n['sockets'][peer] = e
@@ -98,7 +125,9 @@ def apply(state, e):
     elif kind in ('send', 'receive'):
         n['processed'] += 1
         n['seen'].append(seq)
-        del n['seen'][:-40]
+        n['seenFlows'][str(seq)] = fid
+        if len(n['seen']) > 40:
+            n['seenFlows'].pop(str(n['seen'].pop(0)), None)
     elif kind == 'deliver':
         state['total'] += e['ms']
     elif kind == 'error':
@@ -106,6 +135,7 @@ def apply(state, e):
 
     if kind in ('send', 'deliver', 'exhausted'):
         state['latest'] = e
+        group['latest'] = e
 
 
 def totals(state):
@@ -154,21 +184,25 @@ class Events(Sequence):
         if event['kind'] == 'deliver':
             t = event.get('occurred', event['t'])
             packet, ms = event['id'], event['ms']
-            first = self.db.execute('INSERT OR IGNORE INTO deliveries VALUES (?,?,?,?,?)',
-                                    (self.key, packet, index, t, ms)).rowcount
+            flow = event.get('flow', self.state['first'])
+            first = self.db.execute('INSERT OR IGNORE INTO deliveries VALUES (?,?,?,?,?,?)',
+                                    (self.key, packet, index, t, ms, flow)).rowcount
             if first:
-                self.db.executemany('''INSERT INTO buckets VALUES (?,?,?,1,?,?,?)
-                    ON CONFLICT(run,width,bin) DO UPDATE SET n=n+1,
+                scopes = ('', flow) if len(self.state['byFlow']) > 1 else ('',)
+                self.db.executemany('''INSERT INTO buckets VALUES (?,?,?,?,1,?,?,?)
+                    ON CONFLICT(run,flow,width,bin) DO UPDATE SET n=n+1,
                     low=min(low,excluded.low), high=max(high,excluded.high),
                     packet=CASE WHEN excluded.high>high THEN excluded.packet ELSE packet END''',
-                    [(self.key, width, t // width * width, ms, ms, packet) for width in WIDTHS])
+                    [(self.key, scope, width, t // width * width, ms, ms, packet)
+                     for scope in scopes for width in WIDTHS])
             else:
                 event = dict(event, kind='redelivery')
         kind = event['kind']
         data = json.dumps(event, separators=(',', ':'))
         if not rebuild:
-            self.db.execute('INSERT INTO events VALUES (?,?,?,?,?,?,?)',
-                            (self.key, index, event['t'], kind, event.get('id'), kind not in HIDDEN, data))
+            self.db.execute('INSERT INTO events VALUES (?,?,?,?,?,?,?,?)',
+                            (self.key, index, event['t'], kind, event.get('id'), kind not in HIDDEN, data,
+                             event.get('flow')))
         self.size += len(data) + 110  # log row plus approximate key/index overhead
         apply(self.state, event)
         self.count = index
@@ -181,8 +215,8 @@ class Events(Sequence):
 
 
 CHUNK_BYTES = 32 * 1024**2
-SCHEMA = 1
-CHECKPOINT = 1
+SCHEMA = 2
+CHECKPOINT = 2
 WIDTHS = (100, 1000, 10000, 60000)
 FINISHED = {'stopped', 'finished', 'error', 'imported', 'skipped', 'limit'}
 
@@ -232,10 +266,18 @@ class History:
                 ''')
             else:
                 db.execute('BEGIN')
+            if version < 2:
+                db.execute('ALTER TABLE events ADD COLUMN flow TEXT')
+                db.execute('ALTER TABLE deliveries ADD COLUMN flow TEXT')
+                db.execute('CREATE INDEX flow_time ON deliveries(run,flow,t)')
+                db.execute('DROP TABLE buckets')  # derived cache; rebuild below even for short runs
+                db.execute('''CREATE TABLE buckets (run TEXT,flow TEXT,width INTEGER,bin INTEGER,n INTEGER,
+                    low INTEGER,high INTEGER,packet INTEGER, PRIMARY KEY(run,flow,width,bin)) WITHOUT ROWID''')
+                db.execute('PRAGMA user_version=2')
             for key, in db.execute('SELECT key FROM runs').fetchall():
                 stale = db.execute('SELECT 1 FROM checkpoints WHERE run=? AND version!=? LIMIT 1',
                                    (key, CHECKPOINT)).fetchone()
-                if version == 0 or stale:
+                if version < 2 or stale:
                     self.rebuild(key)
 
     @contextmanager
@@ -286,7 +328,7 @@ class History:
         for created, scenario, summary, group, size in rows:
             s = json.loads(scenario)
             yield dict(json.loads(summary), size=size, created=created, batch=group, source=s['source'], sink=s['sink'],
-                       nodes=len(s['nodes']), links=len(s['links']))
+                       nodes=len(s['nodes']), links=len(s['links']), flowCount=len(flows(s)))
 
     def get(self, key):
         row = self.db.execute('SELECT scenario,summary FROM runs WHERE key=?', (key,)).fetchone()
@@ -299,24 +341,24 @@ class History:
             sql += ' AND kind IN (' + ','.join('?' * len(kinds)) + ')'
         return (json.loads(row[0]) for row in self.db.execute(sql + ' ORDER BY i', (key, *kinds)))
 
-    def points(self, key, start, end, zero=0):
+    def points(self, key, start, end, zero=0, flow=None):
         # Coarsen only display data. Include both extrema, the count and a drill-down ID.
         span = max(1, end - start + 1)
         width = max((w for w in WIDTHS if w * 500 <= span), default=0)
+        where = 'run=? AND flow=?' if flow else 'run=?'
+        args = (key, flow) if flow else (key,)
+        select = 'SELECT t,1,ms,ms,packet FROM deliveries WHERE ' + where
         if width:
             # Only fully covered bins; read partial ends via the time index.
             first = ((start + width - 1) // width) * width
             last = ((end + 1) // width) * width
-            rows = self.db.execute('''SELECT t,1,ms,ms,packet FROM deliveries
-                WHERE run=? AND t>=? AND t<?
+            rows = self.db.execute(f'''{select} AND t>=? AND t<?
                 UNION ALL SELECT bin,n,low,high,packet FROM buckets
-                WHERE run=? AND width=? AND bin>=? AND bin<?
-                UNION ALL SELECT t,1,ms,ms,packet FROM deliveries
-                WHERE run=? AND t BETWEEN ? AND ? ORDER BY 1''',
-                (key,start,first,key,width,first,last,key,last,end))
+                WHERE run=? AND flow=? AND width=? AND bin>=? AND bin<?
+                UNION ALL {select} AND t BETWEEN ? AND ? ORDER BY 1''',
+                (*args,start,first,key,flow or '',width,first,last,*args,last,end))
         else:
-            rows = self.db.execute('''SELECT t,1,ms,ms,packet FROM deliveries
-                WHERE run=? AND t BETWEEN ? AND ? ORDER BY t''', (key, start, end))
+            rows = self.db.execute(select + ' AND t BETWEEN ? AND ? ORDER BY t', (*args, start, end))
         result = []
         last = None
         for t, n, low, high, packet in rows:
@@ -332,7 +374,7 @@ class History:
                     point.update(ms=high, id=packet)
         return result
 
-    def view(self, key, at=None, packet=None, limit=80, live=None, window=None):
+    def view(self, key, at=None, packet=None, limit=80, live=None, window=None, flow=None):
         s, summary = self.get(key)
         if live and summary['status'] not in FINISHED:
             summary = live if isinstance(live, dict) else live.summary()
@@ -354,20 +396,38 @@ class History:
             apply(state, json.loads(data))
         if live and at == horizon and summary['status'] not in FINISHED:
             summary.update(totals(state))
+        groups = state['byFlow']
+        require(not flow or flow in groups, 'Unknown flow')
+        if len(groups) == 1:
+            flow = None
         for node in state['nodes'].values():
-            if 'table' in node:
-                node['rows'] = evidence(s, summary['mode'], node['table'])
+            for table in node['tables'].values():
+                table['rows'] = evidence(s, summary['mode'], table)
+            table = node['tables'].get(flow or state['first'])
+            if table:
+                node.update(table=table, rows=table['rows'], path=table['path'])
+        if flow:
+            state.update(counts=groups[flow]['counts'], latest=groups[flow].get('latest'))
+        start_recent = max(0, at-2000)
+        for fid, part in groups.items():
+            n = self.db.execute('SELECT count(*) FROM deliveries WHERE run=? AND flow=? AND t>? AND t<=? AND i<=?',
+                                (key, fid, start_recent, at, stop)).fetchone()[0]
+            part['rate'] = round(n * 1000 / max(1, at-start_recent), 1)
         if packet:
             rows = self.db.execute('''SELECT data FROM events INDEXED BY by_packet
-                WHERE run=? AND packet=? AND i<=? AND visible=1 ORDER BY i''', (key, packet, stop))
+                WHERE run=? AND packet=? AND i<=? AND (visible=1 OR kind IN ('flight','served'))
+                ORDER BY i''', (key, packet, stop))
             log = [json.loads(r[0]) for r in rows]
         else:
             rows = self.db.execute('''SELECT data FROM events INDEXED BY visible_events
-                WHERE run=? AND i<=? AND visible=1 ORDER BY i DESC LIMIT ?''', (key, stop, limit + 1))
+                WHERE run=? AND i<=? AND visible=1 AND (? IS NULL OR flow IS NULL OR flow=?)
+                ORDER BY i DESC LIMIT ?''', (key, stop, flow, flow, limit + 1))
             log = [json.loads(r[0]) for r in rows][::-1]
+            if flow:
+                log = [e for e in log if 'flows' not in e or flow in e['flows']]
         start, end = window or (0, horizon)
         return dict(state, sequence=stop, summary=summary, scenario=s, at=at, log=log,
-                    arrivals=self.points(key, start, end))
+                    flow=flow, arrivals=self.points(key, start, end, flow=flow))
 
     def storage(self):
         row = self.db.execute('SELECT days,mib FROM settings WHERE id=1').fetchone()
@@ -530,6 +590,14 @@ def validate_event(s, e, last, end, mode):
     nodes = {n['id'] for n in s['nodes']}
     require(e['node'] in nodes | {''} and e.get('peer') in nodes | {None}, '노드를 확인하세요.')
     require(e['kind'] in EVENTS, '알 수 없는 이벤트입니다.')
+    ids = {f['id'] for f in flows(s)}
+    if 'flow' in e or len(ids) > 1 and ('id' in e or e['kind'] in ('slot','skipped','repeat','repeatStop')):
+        require(e.get('flow') in ids, 'Unknown flow')
+    if 'flows' in e:
+        require(isinstance(e['flows'], list) and set(e['flows']) <= ids, 'Unknown route group')
+    if e['kind'] == 'queue':
+        require(isinstance(e['slots'], list) and len(e['slots']) <= 64 and
+                all(isinstance(slot, dict) and slot.get('flow') in ids | {None} for slot in e['slots']), 'Invalid queue')
     if 'fault' in e:
         f = e['fault'].copy()
         require(type(f.pop('fid')) is int, '장애 번호를 확인하세요.')

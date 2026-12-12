@@ -69,10 +69,9 @@ class API:
             require(not lab.comparing and run.status == 'running' and not run.stop.is_set(),
                     '실행 중인 망이 없습니다.')
             if path == '/api/send':
-                run.send_packets(body.get('count', 1), body.get('interval'))
+                run.send_packets(body.get('count', 1), body.get('interval'), body.get('flow'))
             elif path == '/api/repeat-stop':
-                run.repeat = None
-                run.log('', 'repeatStop')
+                run.stop_repeat(body.get('flow'))
             elif path == '/api/fault':
                 run.inject(body.get('fault'))
             elif path == '/api/clear':
@@ -147,7 +146,7 @@ class API:
         require(1 <= limit <= 100000, '조회 범위를 확인하세요.')
         window = (int(param('from')), int(param('to'))) if param('from') and param('to') else None
         return dict(result, view=history.view(key or live['key'], int(param('at')) if param('at') else None,
-                                               int(param('packet', 0)), limit, live, window))
+                                               int(param('packet', 0)), limit, live, window, param('flow')))
 
 
 class Handler(BaseHTTPRequestHandler):

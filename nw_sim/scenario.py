@@ -33,17 +33,41 @@ def group(s, key, low, high):
     return s[key]
 
 
+def flows(s):
+    if 'flows' in s:
+        return s['flows']
+    pattern = (dict(type='repeat', at=0, interval=s['interval'])
+               if s.get('duration') and 'sends' not in s else dict(type='manual'))
+    return [dict(id='F1', source=s['source'], destination=s['sink'], pattern=pattern)]
+
+
+def check_pattern(p, end):
+    require(isinstance(p, dict), 'Expected flow pattern')
+    kind = p.get('type')
+    if kind == 'manual':
+        return fields(p, 'type')
+    require(kind in ('single', 'batch', 'repeat'), 'Unknown flow pattern')
+    fields(p, 'type at' + (' count' if kind == 'batch' else ' interval' if kind == 'repeat' else '')
+           + (' until' if kind == 'repeat' and 'until' in p else ''))
+    number(p, 'at', 0, end - 1)
+    if kind == 'batch':
+        number(p, 'count', 1, 20)
+    if kind == 'repeat':
+        number(p, 'interval', 100, 10000)
+        if 'until' in p:
+            number(p, 'until', p['at'] + 1, end)
+
+
 def validate(s):
     require(isinstance(s, dict), '망 설정을 확인하세요.')
-    options = ('remember', 'sends', 'routing')
+    options = ('remember', 'sends', 'routing', 'flows')
+    if 'flows' in s:
+        first = group(s, 'flows', 1, 8)[0]
+        fields(first, 'id source destination pattern')
+        s = dict(s, source=first['source'], sink=first['destination'], interval=s.get('interval', 500))
     fields(s, 'version seed duration interval timeout source sink nodes links faults ' +
            ' '.join(k for k in options if k in s))
     require(type(s.get('remember', True)) is bool and s.get('routing', 'dv') in MODES, '망 설정을 확인하세요.')
-    if 'sends' in s:
-        for item in group(s, 'sends', 0, 100000):
-            fields(item, 'at count')
-            number(item, 'at', 0, (s['duration'] or 2**31) - 1 if type(s['duration']) is int else 2**31 - 1)
-            number(item, 'count', 1, 20)
     number(s, 'version', 1, 1)
     number(s, 'seed', 0, 2**31 - 1)
     if s['duration'] is not None:
@@ -51,22 +75,44 @@ def validate(s):
     number(s, 'interval', 100, 10000)
     number(s, 'timeout', 50, 20000)
     nodes, edges = set(), set()
-    for n in group(s, 'nodes', 2, 20):
-        fields(n, 'id x y')
+    for n in group(s, 'nodes', 2, 30):
+        fields(n, 'id x y pinned' if isinstance(n, dict) and 'pinned' in n else 'id x y')
+        require(type(n.get('pinned', False)) is bool, 'pinned: expected boolean')
         name = n['id']
         require(isinstance(name, str) and re.fullmatch('[a-zA-Z가-힣][a-zA-Z가-힣0-9_-]{0,9}', name)
                 and name not in nodes, 'Invalid or duplicate node id')
         nodes.add(name)
-        number(n, 'x', 60, 900)
-        number(n, 'y', 50, 325)
+        for axis in ('x', 'y'):
+            number(n, axis, -2**31, 2**31 - 1)
 
     def pair(a, b):
         require(isinstance(a, str) and isinstance(b, str) and a != b and a in nodes and b in nodes,
                 'Expected two distinct nodes in the graph')
 
-    pair(s['source'], s['sink'])
+    ids = set()
+    end = s['duration'] or 2**31
+    for flow in flows(s):
+        fields(flow, 'id source destination pattern')
+        fid = flow['id']
+        require(isinstance(fid, str) and re.fullmatch('[A-Za-z][A-Za-z0-9_-]{0,15}', fid)
+                and fid not in ids, 'Invalid or duplicate flow id')
+        ids.add(fid)
+        pair(flow['source'], flow['destination'])
+        check_pattern(flow['pattern'], end)
+    # At most eight clocks, each at most 10 Hz, even after a manual restart.
+    if 'sends' in s:
+        for item in group(s, 'sends', 0, 100000):
+            fields(item, 'at count flow' if isinstance(item, dict) and 'flow' in item else 'at count')
+            require('flow' not in item or isinstance(item['flow'], str) and item['flow'] in ids, 'Unknown flow')
+            number(item, 'at', 0, end - 1)
+            number(item, 'count', 1, 20)
     for link in group(s, 'links', 0, 60):
-        fields(link, 'a b ms control' if isinstance(link, dict) and 'control' in link else 'a b ms')
+        require(isinstance(link, dict), 'Expected link')
+        fields(link, 'a b ms ' + ' '.join(k for k in ('control', 'capacity', 'slots') if k in link))
+        if 'capacity' in link:
+            number(link, 'capacity', 1, 1000)
+        if 'slots' in link:
+            number(link, 'slots', 1, 64)
         require(type(link.get('control', False)) is bool, 'control: expected boolean')
         pair(link['a'], link['b'])
         key = edge(link['a'], link['b'])
@@ -134,6 +180,10 @@ def profiles(s, name, faults):
         if name not in (a, b):
             continue
         p = dict(ms=link['ms'], cut=False, loss=0, ack=0, service=0)
+        if 'capacity' in link:
+            p['service'] = 1000 / link['capacity']
+        if 'slots' in link:
+            p['slots'] = link['slots']
         if link.get('control'):
             p['control'] = True
         for f in faults:

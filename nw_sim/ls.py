@@ -4,6 +4,7 @@ from .protocol import Router, shortest
 
 
 class LinkState(Router):
+    scope = ()  # one LSDB and one flood per node
     label = '링크 상태'
     reason = '양쪽이 알린 링크의 최단 경로'
     columns = ['알린 노드', '이웃과 비용 (ms)']
@@ -11,6 +12,7 @@ class LinkState(Router):
 
     def __init__(self, name, s, send, emit):
         self.database = {}
+        self.destinations = dict.fromkeys(f['destination'] for f in s['flows']) if 'flows' in s else [s['sink']]
         super().__init__(name, s, send, emit)
 
     def update(self, costs):
@@ -43,9 +45,11 @@ class LinkState(Router):
         graph = {u: {v: w for v, w in m['costs'].items()
                      if u in self.database.get(v, {}).get('costs', {})}
                  for u, m in self.database.items()}
-        path = shortest(graph, me, self.sink)
-        cost = sum(graph[a][b] for a, b in zip(path, path[1:])) if path else None
-        self.publish(path, database={u: m['costs'] for u, m in self.database.items()}, cost=cost)
+        database = {u: m['costs'] for u, m in self.database.items()}
+        for dst in self.destinations:
+            path = shortest(graph, me, dst)
+            cost = sum(graph[a][b] for a, b in zip(path, path[1:])) if path else None
+            self.publish(path, dst, database=database, cost=cost)
 
     @staticmethod
     def rows(e, peers):
