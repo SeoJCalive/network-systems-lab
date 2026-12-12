@@ -6,6 +6,7 @@ import signal
 import sys
 from pathlib import Path
 
+from nw_sim.history import DEFAULT_DB
 from nw_sim.lab import Lab
 from nw_sim.scenario import MODES, PRESETS, load
 
@@ -39,9 +40,16 @@ def command(lab):
 
 
 async def viewer(args):
-    lab = Lab()
+    lab = Lab(args.database)
+    if args.reopen:
+        keys = lab.history.import_trace(json.loads(args.reopen.read_text(encoding='utf-8')))
+        for key in keys:
+            print(json.dumps(lab.history.get(key)[1]))
+        return 0
     default = 'compare.json' if args.compare else 'triangle.json'
-    lab.start(load(args.scenario or PRESETS / default), 'compare' if args.compare else args.mode)
+    scenario = load(args.scenario or PRESETS / default)
+    mode = 'compare' if args.compare else args.mode or scenario.get('routing', 'dv')
+    lab.start(scenario, mode, args.repetitions)
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, lambda: asyncio.create_task(lab.close()))
@@ -57,13 +65,13 @@ async def viewer(args):
                         details = ' '.join(f'{k}={v}' for k, v in e.items() if k not in ('t', 'node', 'kind'))
                         print(f"{run.mode:5} {e['t']/1000:7.3f} {e['node']:10} {e['kind']:12} {details}", flush=True)
                 index = len(run.events)
-                if run.status not in ('starting', 'running'):
+                if run.status not in ('starting', 'running', 'draining'):
                     print(json.dumps(run.summary()))
                     break
                 await asyncio.sleep(.08)
         if args.output:
             with args.output.open('x', encoding='utf-8') as out:
-                json.dump([dict(summary=r.summary(), scenario=r.scenario, events=r.events) for r in lab.runs], out)
+                json.dump(lab.history.export([r.key for r in lab.runs]), out)
     finally:
         if sys.stdin.isatty():
             loop.remove_reader(sys.stdin)
@@ -76,7 +84,10 @@ if __name__ == '__main__':
     parser.add_argument('scenario', nargs='?', type=Path)
     parser.add_argument('--output', type=Path, help='New file for the JSON trace')
     group = parser.add_mutually_exclusive_group()
-    group.add_argument('--mode', choices=MODES, default='dv')
+    parser.add_argument('--database', type=Path, default=DEFAULT_DB)
+    parser.add_argument('--repetitions', type=int, default=1)
+    group.add_argument('--reopen', type=Path, help='Import trace.json without launching workers')
+    group.add_argument('--mode', choices=MODES)
     group.add_argument('--compare', action='store_true')
     try:
         sys.exit(asyncio.run(viewer(parser.parse_args())))
