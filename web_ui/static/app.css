@@ -65,6 +65,8 @@ line.emphasis { stroke-width: 2.5px; }
   border: 1px solid;
   touch-action: none;
 }
+#graph[data-tool=""] .node .pick { cursor: grab; }
+#graph[data-tool=""] .node .pick:active { cursor: grabbing; }
 .node strong { font-size: 20px; line-height: 1.2; overflow-wrap: anywhere; max-width: 130px; }
 .item:has(.fault:not([hidden])), .item:focus-within { z-index: 1; }
 .fault {

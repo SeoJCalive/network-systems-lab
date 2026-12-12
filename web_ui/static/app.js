@@ -20,9 +20,13 @@ function notice(message = '') {
   $('notice').hidden = !message;
 }
 
-function remember() {
+function saveLayout() {
   if (undo.length === 50) undo.shift();
   undo.push({ scenario: structuredClone(s), mode });
+}
+
+function remember() {
+  saveLayout();
   frame = null;
   notice();
 }
@@ -186,21 +190,21 @@ graph.onclick = (e) => {
 };
 graph.onpointerdown = (e) => {
   const pick = e.target.closest('.node .pick');
-  if (!pick || tool || locked() || e.button !== 0) return;
-  drag = { point: node(pick.dataset.id), x: e.clientX, y: e.clientY };
+  if (!pick || tool || !e.isPrimary || e.button !== 0) return;
+  drag = { point: node(pick.dataset.id), x: e.clientX, y: e.clientY, pointer: e.pointerId };
   pick.setPointerCapture(e.pointerId);
 };
 graph.onpointermove = (e) => {
-  if (!drag || locked()) return;
+  if (drag?.pointer !== e.pointerId) return;
   if (!drag.moved) {
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
-    remember();
+    saveLayout();
     drag.moved = true;
   }
   Object.assign(drag.point, position(e));
   map.position();
 };
-graph.onpointerup = graph.onpointercancel = () => { drag = null; };
+graph.onlostpointercapture = (e) => { if (drag?.pointer === e.pointerId) drag = null; };
 
 function parameters() {
   const kind = $('type').value;
