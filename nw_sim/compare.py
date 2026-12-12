@@ -1,25 +1,31 @@
-"""Reproducible inputs versus measured outcomes on the controller's monotonic clock."""
+"""Replay is in controller receipt order; intervals use monotonic occurrence time."""
+from collections import Counter
 from statistics import median
 
-from .scenario import edge, require, validate
+from .faults import FAULTS
+from .metrics import METRICS
+from .scenario import require, validate
 
 
-def conditions(history, key):
+def conditions(history, key, start=0, end=None):
     s, info = history.get(key)
     s['routing'] = info['mode']
     planned, manual, sends = [], {}, []
     stop = info['elapsed']
-    for e in history.events(key, 'plan', 'fault', 'release', 'restore', 'dispatch', 'send', 'drain', 'skipped'):
+    send = 'slot' if info.get('timing') else 'send' if info.get('legacy') else 'dispatch'
+    for e in history.events(key, 'plan', 'fault', 'release', 'restore', send, 'drain', 'skipped'):
         kind, t = e['kind'], e['t']
         if kind == 'drain':
             stop = t
-        elif kind == 'skipped':
-            sends.append(dict(at=e['at'], count=e['count']))
-        elif kind == ('send' if info.get('legacy') else 'dispatch'):
-            if sends and sends[-1]['at'] == t and sends[-1]['count'] < 20:
-                sends[-1]['count'] += 1
+        elif kind == send or (kind == 'skipped' and send != 'slot'):
+            at = e.get('at', t)
+            if at < start or end is not None and at >= end:
+                continue
+            count = e.get('count', 1)
+            if sends and sends[-1]['at'] == at-start and sends[-1]['count'] + count <= 20:
+                sends[-1]['count'] += count
             else:
-                sends.append(dict(at=t, count=1))
+                sends.append(dict(at=at-start, count=count))
         elif 'fault' in e:
             f = e['fault'].copy()
             fid = f.pop('fid')
@@ -32,83 +38,143 @@ def conditions(history, key):
                 planned.append(dict(item, duration=max(1, t - item['at'])))
     for item in manual.values():
         planned.append(dict(item, duration=max(1, stop - item['at'])))
-    s.update(sends=sends, faults=sorted(planned or s['faults'], key=lambda f: f['at']))
+    faults = planned or s['faults']
+    if end is not None:
+        require(0 <= start < end <= info['elapsed'], '복사할 구간을 확인하세요.')
+        cropped = []
+        for f in faults:
+            a, b = max(f['at'], start), min(f['at'] + f['duration'], end)
+            if a < b:
+                cropped.append(dict(f, at=a-start, duration=b-a))
+        faults = cropped
+        s['duration'] = max(1000, end-start) if end-start <= 3600000 else None
+    else:
+        require(not start, '끝 시각을 지정하세요.')
+    s.update(sends=sends, faults=sorted(faults, key=lambda f: f['at']))
     if s['duration'] is not None:
-        s['duration'] = max([s['duration'], *(item['at'] + 1 for item in sends)])
+        s['duration'] = max([s['duration'], *(item['at']+1 for item in sends),
+                             *(f['at']+f['duration'] for f in faults)])
     return validate(s)
 
 
-def signature(f):
-    target = f['target']
-    return f['type'], tuple(sorted(target)) if isinstance(target, list) else target, bool(f.get('ackOnly'))
+def interventions(history, key):
+    entries, matched, occurrences = {}, {}, Counter()
+    for e in history.events(key, 'fault', 'applied', 'release', 'restoring', 'restore', 'missed'):
+        f, kind, t = e['fault'], e['kind'], e['t']
+        fid = f['fid']
+        if kind == 'fault':
+            sig = FAULTS[f['type']].signature(f)
+            occurrences[sig] += 1
+            entries[fid] = dict(fault=f, request=t, pair=(sig, occurrences[sig]))
+        elif fid in entries:
+            item = entries[fid]
+            if kind == 'applied':
+                item['zero'] = t
+                matched[item['pair']] = item
+            else:
+                item.setdefault('until', t)
+                if kind == 'restore':
+                    item['restored'] = t
+    return list(entries.values()), matched
 
 
-def touches(f, node, peer):
-    target = f['target']
-    if f['type'] == 'partition':
-        return (node in target) != (peer in target)
-    return target == peer or target == edge(node, peer)
-
-
-def measure(history, key, anchor):
-    s, info = history.get(key)
-    zero = anchor['t'] if anchor else 0
-    detection = route = recovery = arrival = None
+def window(anchor, entries, end, events, source, restoring=False):
+    f = anchor['fault']
+    zero = anchor.get('restored') if restoring else anchor['zero']
+    if zero is None:
+        return None
+    since = anchor['until'] if restoring else anchor['request']
+    boundary = end if restoring else anchor.get('until', end)
+    overlap = False
+    for other in entries:
+        if other is anchor:
+            continue
+        when, until = other['request'], other.get('until', end)
+        if when < (since + 1 if restoring else boundary) and since < until:
+            overlap = True
+        if when > since:
+            boundary = min(boundary, when)
+    detection = route = first = packet = None
     opportunities = set()
-    sent = 0
-    changes, series = [], []
-    # Link endpoints can report a route change just BEFORE the last configuration ACK.
-    # Preserve signed offsets rather than replacing observations with the planned time.
-    since = anchor['request'] if anchor else 0
-    for e in history.events(key, 'unreachable', 'route', 'send', 'deliver'):
-        t, kind = e['t'], e['kind']
-        if kind == 'route' and e['node'] == s['source']:
-            changes.append(dict(t=t - zero, path=e['path']))
-            if anchor and t >= since and route is None:
-                route = t - zero
-        elif kind == 'unreachable' and anchor and detection is None and t >= since:
-            if touches(anchor['fault'], e['node'], e['peer']):
+    for t, e in events:
+        if t < since:
+            continue
+        if t >= boundary:
+            break
+        kind = e['kind']
+        if kind == 'route' and e['node'] == source and route is None:
+            route = t - zero
+        if kind == ('reachable' if restoring else 'unreachable') and detection is None:
+            if FAULTS[f['type']].touches(f['target'], e['node'], e['peer']):
                 detection = t - zero
-        elif kind == 'send' and anchor and t >= zero:
-            sent += 1
-            if recovery is None:
-                opportunities.add(e['id'])
-        elif kind == 'deliver':
-            series.append(dict(t=t - zero, ms=e['ms'], id=e['id']))
-            if anchor and recovery is None and e['id'] in opportunities:
-                recovery, arrival = t - zero, e['id']
+        if t >= zero and kind == 'send':
+            opportunities.add(e['id'])
+        if kind == 'deliver' and e['id'] in opportunities and first is None:
+            first, packet = t-zero, e['id']
+    return dict(detection=None if overlap else detection, route=None if overlap else route,
+                recovery=None if overlap else first, arrival=None if overlap else packet,
+                opportunities=len(opportunities), overlap=overlap, until=boundary)
+
+
+def measure(history, key, anchor, entries):
+    s, info = history.get(key)
+    zero = anchor['zero'] if anchor else 0
+    observed, manual, intervals, changes = [], [], [], []
+    stop = info['elapsed']
+    reasons = Counter()
+    for e in history.events(key, 'unreachable', 'reachable', 'route', 'send', 'deliver', 'slot',
+                            'repeat', 'repeatStop', 'drain', 'skipped'):
+        t, kind = e.get('occurred', e['t']), e['kind']
+        if kind == 'drain':
+            stop = t
+        elif kind in ('repeat', 'repeatStop'):
+            intervals.append(dict(at=t, interval=e.get('interval')))
+        elif kind == 'slot':
+            if e['origin'] == 'manual':
+                manual.append(dict(at=e['at'], count=e['count']))
+        elif kind == 'skipped':
+            reasons[e.get('reason', 'unknown')] += e['count']
+        else:
+            observed.append((t, e))
+            if kind == 'route' and e['node'] == s['source']:
+                changes.append(dict(t=t-zero, received=e['t'], path=e['path']))
+    observed.sort(key=lambda item: item[0])
+    times = [t for t, e in observed if e['kind'] == 'send']
+    gaps = [b-a for a, b in zip(times, times[1:])] if info.get('timing') else []
+    if not info.get('timing'):
+        info['planned'] = None
+        if info.get('legacy'):
+            info['dispatch'] = None
+    load = {name: round(info[name]*1000/stop, 2) if info.get(name) is not None and stop else None
+            for name in ('planned', 'dispatch', 'send', 'deliver')}
     plans = [e['fault'] for e in history.events(key, 'plan')]
     if plans:
         s['faults'] = plans
-    actions = [dict(e['fault'], at=e['t']) for e in history.events(key, 'fault') if 'at' not in e['fault']]
-    return dict(info, scenario=s, manual=actions, zero=zero, series=series, changes=changes, detection=detection,
-                route=route, recovery=recovery, arrival=arrival, opportunities=sent)
+    actions = [dict(a['fault'], at=a['request'], end=a.get('until')) for a in entries if 'at' not in a['fault']]
+    result = dict(info, scenario=s, manual=actions, manualSends=manual, intervals=intervals, rates=load,
+                  medianGap=median(gaps) if gaps else None, maxGap=max(gaps, default=None), misses=reasons,
+                  zero=zero, series=history.points(key, 0, info['elapsed'], zero), changes=changes,
+                  detection=None, route=None, recovery=None, arrival=None, opportunities=0)
+    if anchor:
+        args = (anchor, entries, info['elapsed']+1, observed, s['source'])
+        result.update(window(*args), restored=window(*args, restoring=True))
+    return result
 
 
 def compare(history, keys, index=0):
     require(2 <= len(keys) <= 30 and len(set(keys)) == len(keys), '서로 다른 기록을 선택하세요.')
-    anchors = []
-    for key in keys:
-        requests, faults, occurrences = {}, {}, {}
-        for e in history.events(key, 'fault', 'applied'):
-            f = e['fault']
-            if e['kind'] == 'fault':
-                requests[f['fid']] = e['t']
-            else:
-                sig = signature(f)
-                occurrences[sig] = occurrences.get(sig, 0) + 1
-                faults[sig, occurrences[sig]] = dict(e, request=requests.get(f['fid'], e['t']))
-        anchors.append(faults)
-    common = [sig for sig in anchors[0] if all(sig in group for group in anchors)]
+    anchors = [interventions(history, key) for key in keys]
+    common = [sig for sig in anchors[0][1] if all(sig in group for _, group in anchors)]
     require(index == 0 or 0 < index < len(common), '장애를 선택하세요.')
-    runs = [measure(history, key, group[common[index]] if common else None) for key, group in zip(keys, anchors)]
+    runs = [measure(history, key, group[common[index]] if common else None, entries)
+            for key, (entries, group) in zip(keys, anchors)]
     spread = {}
     for mode in dict.fromkeys(r['mode'] for r in runs):
         series = [r for r in runs if r['mode'] == mode and r['status'] == 'finished']
         metrics = {}
-        for name in ('latency', 'deliver', 'send', 'retry', 'drop', 'overflow', 'routeChanges', 'recovery'):
+        for name, rule in METRICS.items():
             values = [r[name] for r in series if r.get(name) is not None]
             if values:
-                metrics[name] = dict(median=median(values), low=min(values), high=max(values), n=len(values))
+                metrics[name] = dict(median=rule.statistic(values), low=min(values), high=max(values), n=len(values))
         spread[mode] = metrics
-    return dict(runs=runs, faults=[anchors[0][sig]['fault'] for sig in common], spread=spread)
+    return dict(runs=runs, faults=[anchors[0][1][sig]['fault'] for sig in common], spread=spread)

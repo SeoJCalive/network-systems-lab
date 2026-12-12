@@ -17,6 +17,7 @@ from copy import deepcopy
 from .history import DEFAULT_DB, History, totals
 from .scenario import MODES, PRESETS, number, profiles, require, validate, validate_fault
 from .worker import send
+from .faults import FAULTS
 
 LOCAL = '127.0.0.1'
 
@@ -47,8 +48,11 @@ class Run:
         self.history = history or History()
         self.batch = batch
         self.recording_error = None
+        self.saved = 0
         self.wake = asyncio.Event()
         self.inflight = Counter()
+        self.generations = Counter()
+        self.retired = set()
         self.waiting = set()
         self.drain_seconds = 2
         self.start = None
@@ -66,50 +70,71 @@ class Run:
         return max(0, int((time.monotonic() - self.start) * 1000)) if self.start else 0
 
     def log(self, node, kind, **details):
+        received = self.elapsed
+        stamp = details.pop('stamp', None)
+        if stamp is not None and self.start is not None:
+            details['occurred'] = round((stamp - self.start) * 1000)
+        if kind == 'signal' and details['seenAt'] is not None:
+            details['seenAt'] = round((details['seenAt'] - self.start) * 1000)
         seq = details.get('id')
         if seq is not None:
+            generation = details.setdefault('generation', self.generations[node])
             if kind in ('dispatch', 'receive') and node != self.scenario['sink']:
-                self.waiting.add((node, seq))
+                self.waiting.add((node, generation, seq))
             elif kind == 'settled':
-                self.waiting.discard((node, seq))
-            # Receipts may reach the controller before tx on a different management socket.
-            if kind in ('flight', 'receive', 'duplicate', 'ack') or kind == 'drop' and details.get('inFlight'):
-                if kind in ('flight', 'drop'):
-                    frame = (node, details['peer'], details['frame'], seq)
-                else:
-                    frame = (details['peer'], node, 'ACK' if kind == 'ack' else 'DATA', seq)
-                self.inflight[frame] += 1 if kind == 'flight' else -1
-                if not self.inflight[frame]:
-                    del self.inflight[frame]
+                self.waiting.discard((node, generation, seq))
+            # Notifications can arrive in either order across management sockets.
+            if 'hop' in details and (kind in ('flight', 'receive', 'duplicate', 'ack') or details.get('inFlight')):
+                a, ga, b, gb, attempt = details['hop']
+                if (a, ga) not in self.retired and (b, gb) not in self.retired:
+                    frame = (a, ga, b, gb, attempt, details.get('frame', 'ACK' if kind == 'ack' else 'DATA'), seq)
+                    self.inflight[frame] += 1 if kind == 'flight' else -1
+                    if not self.inflight[frame]:
+                        del self.inflight[frame]
         if self.recording_error is not None:
             return
         try:
-            if kind == 'deliver' and self.history.db.execute(
-                    "SELECT 1 FROM events WHERE run=? AND packet=? AND kind='deliver'", (self.key, seq)).fetchone():
-                kind = 'redelivery'
-            self.events.append(dict(t=self.elapsed, node=node, kind=kind, **details))
+            with self.history.batch():
+                self.events.append(dict(t=received, node=node, kind=kind, **details))
         except sqlite3.Error as exc:
-            self.recording_error = self.elapsed
-            print(f'{self.key}: recording stopped at {self.elapsed} ms: {exc}', file=sys.stderr)
-            self.stop.set()
+            self.failed(exc)
+        else:
+            if not self.history.db.in_transaction:
+                self.saved = received
+
+    def failed(self, exc):
+        self.recording_error = self.saved
+        print(f'{self.key}: recording stopped after {self.saved} ms: {exc}', file=sys.stderr)
+        self.stop.set()
 
     def summary(self):
         faults = [dict(f, applied=f['fid'] in self.applied) for f in self.manual.values()]
         return dict(key=self.key, mode=self.mode, status=self.status, elapsed=self.elapsed,
                     controller=os.getpid(), faults=faults, repeat=self.repeat, batch=self.batch,
-                    recordingError=self.recording_error, **totals(self.events.state))
+                    recordingError=self.recording_error, reserved=sum(f['at'] + f['duration'] > self.elapsed
+                        for f in self.scheduled), timing=1, **totals(self.events.state))
 
     async def collect(self, name, reader):
         try:
-            while line := await reader.readline():
-                event = json.loads(line)
-                if event['kind'] == 'configured':
-                    self.configured[name] = event['revision']
-                    self.confirm_changes()
-                    continue
-                if event['kind'] == 'ready':
-                    self.ready.add(name)
-                self.log(name, **event)
+            tail = b''
+            while data := await reader.read(65536):
+                lines = (tail + data).split(b'\n')
+                tail = lines.pop()
+                # Commit the frames already received together, never hold a write lock over await.
+                with self.history.batch():
+                    for line in lines:
+                        event = json.loads(line)
+                        if event['kind'] == 'configured':
+                            self.configured[name] = event['revision']
+                            self.confirm_changes()
+                            continue
+                        if event['kind'] == 'ready':
+                            self.ready.add(name)
+                        self.log(name, **event)
+                if lines and self.recording_error is None:
+                    self.saved = self.events.last_time
+        except sqlite3.Error as exc:
+            self.failed(exc)
         except ConnectionError:
             pass  # Killing a process with unread commands can reset its TCP socket.
 
@@ -127,10 +152,11 @@ class Run:
             except OSError:
                 writer.close()
                 raise
+        self.generations[name] += 1
         self.processes[name] = proc
         self.channels[name] = writer, asyncio.create_task(self.collect(name, reader))
         send(writer, dict(scenario=self.scenario | {'faults': [], 'sends': []}, token=self.token, ports=self.ports,
-                          directory=self.directory,
+                          directory=self.directory, generation=self.generations[name],
                           key=self.key, mode=self.mode, profiles=profiles(self.scenario, name, self.active)))
 
     async def terminate(self, name):
@@ -143,8 +169,13 @@ class Run:
         await collector
         self.ready.discard(name)
         self.configured.pop(name, None)
-        self.log(name, 'exit', pid=proc.pid, code=proc.returncode)
-        self.waiting = {item for item in self.waiting if item[0] != name}
+        dead = name, self.generations[name]
+        self.retired.add(dead)
+        self.log(name, 'exit', pid=proc.pid, code=proc.returncode, generation=dead[1])
+        self.waiting = {item for item in self.waiting if item[:2] != dead}
+        for frame in list(self.inflight):
+            if dead in (frame[:2], frame[2:4]):
+                del self.inflight[frame]
 
     def source_ready(self):
         src = self.scenario['source']
@@ -160,6 +191,14 @@ class Run:
             self.next_send = self.elapsed + interval
             self.log('', 'repeat', interval=interval)
             self.wake.set()
+        self.slot(self.elapsed, count, 'repeat' if interval else 'manual')
+
+    def slot(self, at, count, origin, reason=None):
+        slot = dict(at=at, count=count, origin=origin)
+        self.log('', 'slot', **slot)
+        if reason or not self.source_ready():
+            self.log('', 'skipped', **slot, reason=reason or 'source')
+            return
         writer = self.channels[self.scenario['source']][0]
         for _ in range(count):
             self.sequence += 1
@@ -186,7 +225,7 @@ class Run:
                 f['duration'] = min(f['duration'], end - now)
             validate_fault(self.scenario, f, timed=True)
             require(f['at'] >= now, '시작 시각이 지났습니다.')
-            require(len(self.scheduled) < 100, '장애 예약은 100개까지 가능합니다.')
+            require(sum(e['at'] + e['duration'] > now for e in self.scheduled) < 100, '장애 예약은 100개까지 가능합니다.')
             self.schedule(f)
             return
         validate_fault(self.scenario, fault)
@@ -209,11 +248,7 @@ class Run:
         self.wake.set()
 
     def endpoints(self, f):
-        target = f['target']
-        if f['type'] == 'partition':
-            return {n for l in self.scenario['links'] if (l['a'] in target) != (l['b'] in target)
-                    for n in (l['a'], l['b'])}
-        return set(target.split(':')) if ':' in target else set()
+        return FAULTS[f['type']].endpoints(self.scenario, f['target'])
 
     def confirm_changes(self):
         # Signals take effect in apply(); link profiles need acknowledgements from
@@ -234,8 +269,11 @@ class Run:
         for f in active:
             if f not in self.active:
                 self.log('', 'fault', fault=f)
-        down = {f['target'] for f in active if f['type'] == 'down'}
-        pause = {f['target'] for f in active if f['type'] == 'pause'}
+        for f in self.active:
+            if f not in active:
+                self.log('', 'restoring', fault=f)
+        down = {f['target'] for f in active if FAULTS[f['type']].action == 'terminate'}
+        pause = {f['target'] for f in active if FAULTS[f['type']].action == 'suspend'}
         for name, port in self.ports.items():
             if name in down:
                 if name in self.processes:
@@ -248,7 +286,10 @@ class Run:
             if name in pause and name not in self.paused:
                 proc.send_signal(signal.SIGSTOP)
                 self.paused.add(name)
-                self.log(name, 'pause')
+                self.log(name, 'pause', pauseId=self.revision)
+                for peer in profiles(self.scenario, name, []):
+                    if peer in self.channels and peer not in pause | down:
+                        send(self.channels[peer][0], dict(key=self.key, observe=name, pauseId=self.revision))
             elif name not in pause and name in self.paused:
                 proc.send_signal(signal.SIGCONT)
                 self.paused.remove(name)
@@ -288,7 +329,7 @@ class Run:
         deadline = time.monotonic() + self.drain_seconds
         while (self.inflight or self.waiting) and time.monotonic() < deadline:
             await asyncio.sleep(.005)
-        remaining = {seq for _, seq in self.waiting} | {frame[-1] for frame in self.inflight}
+        remaining = {seq for _, _, seq in self.waiting} | {frame[-1] for frame in self.inflight}
         self.log('', 'drained', remaining=sorted(remaining))
 
     async def execute(self):
@@ -311,22 +352,25 @@ class Run:
                             raise RuntimeError('Worker failed to start')
                     await asyncio.sleep(.01)
             self.history.db.execute('UPDATE runs SET created=? WHERE key=?', (time.time(), self.key))
+            if self.scenario['duration'] is not None and 'sends' not in self.scenario:
+                # Keep the original route-convergence warm-up outside the timed load.
+                await asyncio.sleep(.16)
             self.start = time.monotonic()
             self.status = 'running'
             end = self.scenario['duration']
             sends = sorted(self.scenario.get('sends', []), key=lambda item: -item['at'])
             if end is not None and 'sends' not in self.scenario:
                 self.repeat = self.scenario['interval']
-                self.next_send = 160
+                self.next_send = 0
+                self.log('', 'repeat', interval=self.repeat, automatic=True)
             previous = -1
             while not self.stop.is_set():
                 self.wake.clear()
                 now = self.elapsed
                 active, deadlines = self.due(previous, now)
+                self.scheduled = [f for f in self.scheduled if f['at'] + f['duration'] > now]
                 previous = now
                 if end is not None:
-                    if now >= end:
-                        break
                     deadlines.append(end)
                 for name, proc in self.processes.items():
                     if proc.poll() is not None:
@@ -335,20 +379,22 @@ class Run:
                     await self.apply(active)
                 if self.stop.is_set():
                     break
+                now = self.elapsed
+                finished = end is not None and now >= end
                 while sends and now >= sends[-1]['at']:
                     item = sends.pop()
-                    if self.source_ready():
-                        self.send_packets(item['count'])
-                    else:
-                        self.log('', 'skipped', **item)
+                    late = finished or (sends and item['at'] < sends[-1]['at'] <= now)
+                    self.slot(item['at'], item['count'], 'schedule', 'late' if late else None)
                 if sends:
                     deadlines.append(sends[-1]['at'])
                 if self.repeat:
-                    if now >= self.next_send:
-                        if self.source_ready():
-                            self.send_packets()
-                        self.next_send = now + self.repeat
+                    while self.next_send <= now and (end is None or self.next_send < end):
+                        at = self.next_send
+                        self.next_send += self.repeat
+                        self.slot(at, 1, 'interval', 'late' if finished or self.next_send <= now else None)
                     deadlines.append(self.next_send)
+                if finished:
+                    break
                 # Absolute monotonic deadlines, with an independent process-health watchdog.
                 timeout = self.start + min([now + 40, *deadlines]) / 1000 - time.monotonic()
                 if timeout > 0:
@@ -371,16 +417,16 @@ class Run:
             if self.status != 'error':
                 self.status = 'stopped' if self.stop.is_set() else 'finished'
             try:
-                self.history.finish(self.summary())
+                self.history.finish(self.summary(), self.events.size)
             except sqlite3.Error as exc:
-                self.recording_error = self.elapsed
-                print(f'{self.key}: final summary failed: {exc}', file=sys.stderr)
+                self.failed(exc)
 
 
 class Lab:
     """One group at a time, with logs for the current experiment or comparison."""
     def __init__(self, path=DEFAULT_DB):
         self.history = History(path)
+        self.history.prune()
         self.runs = []
         self.task = None
         self.comparing = False
@@ -403,6 +449,8 @@ class Lab:
                 self.history.finish(run.summary())
             else:
                 await run.execute()
+        removed = self.history.prune()
+        self.runs = [r for r in self.runs if r.key not in removed]
 
     async def close(self):
         if self.task:

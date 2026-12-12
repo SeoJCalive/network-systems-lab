@@ -8,7 +8,8 @@ from pathlib import Path
 
 from nw_sim.history import DEFAULT_DB
 from nw_sim.lab import Lab
-from nw_sim.scenario import MODES, PRESETS, load
+from nw_sim.scenario import MODES, PRESETS, examples, load
+from nw_sim.faults import FAULTS
 
 
 def command(lab):
@@ -42,19 +43,23 @@ def command(lab):
 async def viewer(args):
     lab = Lab(args.database)
     if args.reopen:
-        keys = lab.history.import_trace(json.loads(args.reopen.read_text(encoding='utf-8')))
+        keys = []
+        for part in args.reopen:
+            keys.extend(lab.history.import_trace(json.loads(part.read_text(encoding='utf-8'))))
+        if lab.history.incoming:
+            raise ValueError('마지막 조각까지 선택하세요.')
         for key in keys:
             print(json.dumps(lab.history.get(key)[1]))
         return 0
     default = 'compare.json' if args.compare else 'triangle.json'
-    scenario = load(args.scenario or PRESETS / default)
+    scenario = catalog[args.example]['scenario'] if args.example else load(args.scenario or PRESETS / default)
     mode = 'compare' if args.compare else args.mode or scenario.get('routing', 'dv')
     lab.start(scenario, mode, args.repetitions)
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, lambda: asyncio.create_task(lab.close()))
     if sys.stdin.isatty():
-        print('send | pause A 5000 | down A | cut A:T | clear A:T | JSON fault | quit')
+        print('send | ' + ' / '.join(FAULTS) + ' (JSON) | clear A:T | quit')
         loop.add_reader(sys.stdin, command, lab)
     try:
         for run in lab.runs:
@@ -70,8 +75,21 @@ async def viewer(args):
                     break
                 await asyncio.sleep(.08)
         if args.output:
-            with args.output.open('x', encoding='utf-8') as out:
-                json.dump(lab.history.export([r.key for r in lab.runs]), out)
+            combined = len(lab.runs) > 1 and sum(r.events.size for r in lab.runs) < 12 * 1024**2
+            if combined:
+                with args.output.open('x', encoding='utf-8') as out:
+                    json.dump(lab.history.export([r.key for r in lab.runs]), out)
+            for run in ([] if combined else lab.runs):
+                start = 0
+                while True:
+                    doc = lab.history.chunk(run.key, start)
+                    suffix = f'.{run.key}.{start:010}.json'
+                    path = args.output if len(lab.runs) == 1 and doc['version'] == 1 else Path(str(args.output) + suffix)
+                    with path.open('x', encoding='utf-8') as out:
+                        json.dump(doc, out)
+                    if doc['version'] == 1 or doc['next'] == doc['total']:
+                        break
+                    start = doc['next']
     finally:
         if sys.stdin.isatty():
             loop.remove_reader(sys.stdin)
@@ -80,13 +98,15 @@ async def viewer(args):
 
 
 if __name__ == '__main__':
+    catalog = examples()
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--example', choices=catalog)
     parser.add_argument('scenario', nargs='?', type=Path)
     parser.add_argument('--output', type=Path, help='New file for the JSON trace')
     group = parser.add_mutually_exclusive_group()
     parser.add_argument('--database', type=Path, default=DEFAULT_DB)
     parser.add_argument('--repetitions', type=int, default=1)
-    group.add_argument('--reopen', type=Path, help='Import trace.json without launching workers')
+    group.add_argument('--reopen', nargs='+', type=Path, help='Import JSON files in order without workers')
     group.add_argument('--mode', choices=MODES)
     group.add_argument('--compare', action='store_true')
     try:

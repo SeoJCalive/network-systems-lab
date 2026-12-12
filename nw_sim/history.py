@@ -1,18 +1,27 @@
 """Ordered controller log. Live and historical views use the same checkpoint reducer."""
+import base64
+import hashlib
 import json
+import tempfile
 import secrets
+from contextlib import contextmanager
 import sqlite3
 import time
 from collections.abc import Sequence
-from copy import deepcopy
+
+
+from .metrics import METRICS, BY_EVENT
+from .routing import evidence
 from pathlib import Path
 
 from .scenario import MODES, edge, require, validate, validate_fault
 
 DEFAULT_DB = Path.home() / '.local/share/network-systems-lab/history.sqlite3'
 HIDDEN = {'table', 'queue', 'pending', 'settled', 'control', 'flight', 'tx', 'reachable', 'dispatch', 'classify'}
-COUNTERS = ('send', 'deliver', 'ack', 'retry', 'duplicate', 'exhausted', 'drop', 'control',
-            'redelivery', 'overflow', 'routeChanges', 'controlDrops', 'unfinished')
+HIDDEN.update({'slot', 'signal', 'restoring'})
+COUNTERS = tuple(k for k, m in METRICS.items() if m.event)
+EVENTS = HIDDEN | BY_EVENT.keys() | {'ready', 'exit', 'pause', 'resume', 'open', 'close', 'unreachable',
+    'receive', 'error', 'timeout', 'plan', 'fault', 'applied', 'restore', 'missed', 'drain', 'release', 'repeat', 'repeatStop'}
 
 
 def worker(status='starting'):
@@ -32,8 +41,8 @@ def apply(state, e):
     n, peer, seq = nodes.get(name), e.get('peer'), e.get('id')
     if n and kind not in ('pause', 'resume', 'exit', 'error'):
         n['last'] = t
-    if kind in counts:
-        counts[kind] += 1
+    for key, add in BY_EVENT.get(kind, ()):
+        counts[key] += add(state, e)
     if 'fault' in e:
         fault = e['fault']
         f = state['faults'].setdefault(str(fault['fid']), fault.copy())
@@ -51,12 +60,16 @@ def apply(state, e):
         nodes[name] = worker('exit')
     elif kind in ('pause', 'resume'):
         n['status'] = 'paused' if kind == 'pause' else 'running'
+        if kind == 'pause':
+            n.update(pausedAt=t, pauseId=e.get('pauseId'), signals={})
+    elif kind == 'signal' and nodes[peer].get('pauseId') == e['pauseId']:
+        nodes[peer]['signals'][name] = e['seenAt']
     elif kind == 'table':
         n.update(table=e, path=e['path'])
     elif kind == 'route':
         n['path'] = e['path']
         if name == state['source']:
-            counts['routeChanges'] += int(state['routed'])
+
             state['routed'] = True
     elif kind == 'open':
         n['sockets'][peer] = e
@@ -78,10 +91,9 @@ def apply(state, e):
             stats[frame if frame in ('DATA', 'ACK') else 'control'] += 1
         else:
             stats['drop'] += 1
-            if not seq:
-                counts['controlDrops'] += 1
+
             if e.get('reason') == 'overflow':
-                counts['overflow'] += 1
+
                 n['overflow'][peer] = n['overflow'].get(peer, 0) + 1
     elif kind in ('send', 'receive'):
         n['processed'] += 1
@@ -91,15 +103,17 @@ def apply(state, e):
         state['total'] += e['ms']
     elif kind == 'error':
         state['error'] = e
-    elif kind == 'drained':
-        counts['unfinished'] = len(e['remaining'])
+
     if kind in ('send', 'deliver', 'exhausted'):
         state['latest'] = e
 
 
 def totals(state):
-    n = state['counts']['deliver']
-    return dict(state['counts'], latency=round(state['total'] / n, 1) if n else None)
+    counts = state['counts'].copy()
+    for name, rule in METRICS.items():
+        if rule.result:
+            counts[name] = rule.result(counts)
+    return counts
 
 
 class Events(Sequence):
@@ -108,6 +122,8 @@ class Events(Sequence):
         self.db, self.key = db, key
         self.state = initial(scenario)
         self.count = 0
+        self.size = 0
+        self.last_time = 0
 
     def __len__(self):
         return self.count
@@ -133,54 +149,143 @@ class Events(Sequence):
                                (self.key, start, stop))
         return (json.loads(row[0]) for row in rows)
 
-    def append(self, event):
-        index, kind = self.count + 1, event['kind']
-        self.db.execute('INSERT INTO events VALUES (?,?,?,?,?,?,?)',
-                        (self.key, index, event['t'], kind, event.get('id'), kind not in HIDDEN, json.dumps(event)))
+    def append(self, event, *, rebuild=False):
+        index = self.count + 1
+        if event['kind'] == 'deliver':
+            t = event.get('occurred', event['t'])
+            packet, ms = event['id'], event['ms']
+            first = self.db.execute('INSERT OR IGNORE INTO deliveries VALUES (?,?,?,?,?)',
+                                    (self.key, packet, index, t, ms)).rowcount
+            if first:
+                self.db.executemany('''INSERT INTO buckets VALUES (?,?,?,1,?,?,?)
+                    ON CONFLICT(run,width,bin) DO UPDATE SET n=n+1,
+                    low=min(low,excluded.low), high=max(high,excluded.high),
+                    packet=CASE WHEN excluded.high>high THEN excluded.packet ELSE packet END''',
+                    [(self.key, width, t // width * width, ms, ms, packet) for width in WIDTHS])
+            else:
+                event = dict(event, kind='redelivery')
+        kind = event['kind']
+        data = json.dumps(event, separators=(',', ':'))
+        if not rebuild:
+            self.db.execute('INSERT INTO events VALUES (?,?,?,?,?,?,?)',
+                            (self.key, index, event['t'], kind, event.get('id'), kind not in HIDDEN, data))
+        self.size += len(data) + 110  # log row plus approximate key/index overhead
         apply(self.state, event)
         self.count = index
-        if index % 1000 == 0:
-            self.db.execute('INSERT INTO checkpoints VALUES (?,?,?,?)',
-                            (self.key, index, event['t'], json.dumps(self.state)))
+        self.last_time = event['t']
+        if index % 500 == 0:
+            state = json.dumps(self.state, separators=(',', ':'))
+            self.size += len(state)
+            self.db.execute('INSERT INTO checkpoints VALUES (?,?,?,?,?)',
+                            (self.key, index, event['t'], state, CHECKPOINT))
+
+
+CHUNK_BYTES = 32 * 1024**2
+SCHEMA = 1
+CHECKPOINT = 1
+WIDTHS = (100, 1000, 10000, 60000)
+FINISHED = {'stopped', 'finished', 'error', 'imported', 'skipped', 'limit'}
+
 
 
 class History:
-    def __init__(self, path=DEFAULT_DB):
+    def __init__(self, path=DEFAULT_DB, *, reader=False):
+        self.path = str(path)
+        self.incoming = None
+        if reader:
+            self.db = sqlite3.connect(Path(path).resolve().as_uri() + '?mode=ro', uri=True, isolation_level=None)
+            self.db.execute('BEGIN')
+            return
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, isolation_level=None)
-        self.chart = None
-        self.db.executescript('''
-            PRAGMA journal_mode=WAL;
-            PRAGMA synchronous=NORMAL;
-            CREATE TABLE IF NOT EXISTS runs (
-                key TEXT PRIMARY KEY, created REAL, scenario TEXT, summary TEXT, batch TEXT);
-            CREATE TABLE IF NOT EXISTS events (
-                run TEXT, i INTEGER, t INTEGER, kind TEXT, packet INTEGER, visible INTEGER, data TEXT,
-                PRIMARY KEY(run,i)) WITHOUT ROWID;
-            CREATE INDEX IF NOT EXISTS by_time ON events(run,t,i);
-            CREATE INDEX IF NOT EXISTS by_kind ON events(run,kind,i);
-            CREATE INDEX IF NOT EXISTS visible_events ON events(run,i) WHERE visible=1;
-            CREATE INDEX IF NOT EXISTS by_packet ON events(run,packet,i) WHERE packet IS NOT NULL;
-            CREATE TABLE IF NOT EXISTS checkpoints (
-                run TEXT, i INTEGER, t INTEGER, state TEXT, PRIMARY KEY(run,i)) WITHOUT ROWID;
-        ''')
+        db = self.db
+        version = db.execute('PRAGMA user_version').fetchone()[0]
+        if version > SCHEMA:
+            db.close()
+            raise ValueError('더 새 버전의 기록 DB입니다. 이 버전에서는 열 수 없습니다.')
+        db.execute('PRAGMA journal_mode=WAL')
+        db.execute('PRAGMA synchronous=NORMAL')
+        with db:
+            if version == 0:
+                db.executescript('''
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS runs (
+                        key TEXT PRIMARY KEY, created REAL, scenario TEXT, summary TEXT, batch TEXT);
+                    CREATE TABLE IF NOT EXISTS events (
+                        run TEXT, i INTEGER, t INTEGER, kind TEXT, packet INTEGER, visible INTEGER, data TEXT,
+                        PRIMARY KEY(run,i)) WITHOUT ROWID;
+                    CREATE INDEX IF NOT EXISTS by_time ON events(run,t,i);
+                    CREATE INDEX IF NOT EXISTS by_kind ON events(run,kind,i);
+                    CREATE INDEX IF NOT EXISTS visible_events ON events(run,i) WHERE visible=1;
+                    CREATE INDEX IF NOT EXISTS by_packet ON events(run,packet,i) WHERE packet IS NOT NULL;
+                    CREATE TABLE IF NOT EXISTS checkpoints (
+                        run TEXT, i INTEGER, t INTEGER, state TEXT, PRIMARY KEY(run,i)) WITHOUT ROWID;
+                    ALTER TABLE checkpoints ADD COLUMN version INTEGER DEFAULT 0;
+                    ALTER TABLE runs ADD COLUMN size INTEGER DEFAULT 0;
+                    CREATE TABLE deliveries (run TEXT,packet INTEGER,i INTEGER,t INTEGER,ms INTEGER,
+                        PRIMARY KEY(run,packet)) WITHOUT ROWID;
+                    CREATE INDEX arrival_time ON deliveries(run,t);
+                    CREATE TABLE buckets (run TEXT,width INTEGER,bin INTEGER,n INTEGER,low INTEGER,high INTEGER,
+                        packet INTEGER, PRIMARY KEY(run,width,bin)) WITHOUT ROWID;
+                    CREATE TABLE settings (id INTEGER PRIMARY KEY, days INTEGER, mib INTEGER);
+                    PRAGMA user_version=1;
+                ''')
+            else:
+                db.execute('BEGIN')
+            for key, in db.execute('SELECT key FROM runs').fetchall():
+                stale = db.execute('SELECT 1 FROM checkpoints WHERE run=? AND version!=? LIMIT 1',
+                                   (key, CHECKPOINT)).fetchone()
+                if version == 0 or stale:
+                    self.rebuild(key)
+
+    @contextmanager
+    def batch(self):
+        if self.db.in_transaction:
+            yield
+        else:
+            with self.db:
+                self.db.execute('BEGIN')
+                yield
+
+    def rebuild(self, key):
+        s, summary = self.get(key)
+        for table in ('checkpoints', 'deliveries', 'buckets'):
+            self.db.execute(f'DELETE FROM {table} WHERE run=?', (key,))
+        log = Events(self.db, key, s)
+        for event in self.events(key):
+            log.append(event, rebuild=True)
+        stats = totals(log.state)
+        if not summary.get('timing'):
+            stats.pop('planned')
+            if summary.get('legacy'):
+                stats.pop('dispatch')
+                stats.pop('unfinished')
+        self.finish(summary | stats, log.size)
+
+    def read(self, fn, *args):
+        reader = History(self.path, reader=True)
+        try:
+            return fn(reader, *args)
+        finally:
+            reader.db.close()
+
 
     def create(self, scenario, summary, batch=None):
         key = summary['key']
-        self.db.execute('INSERT INTO runs VALUES (?,?,?,?,?)',
+        self.db.execute('INSERT INTO runs(key,created,scenario,summary,batch) VALUES (?,?,?,?,?)',
                         (key, time.time(), json.dumps(scenario), json.dumps(summary), batch))
         return Events(self.db, key, scenario)
 
-    def finish(self, summary):
-        self.db.execute('UPDATE runs SET summary=? WHERE key=?', (json.dumps(summary), summary['key']))
+    def finish(self, summary, size=0):
+        self.db.execute('UPDATE runs SET summary=?,size=? WHERE key=?', (json.dumps(summary), size, summary['key']))
 
     def records(self, offset=0, batch=None):
-        sql = 'SELECT created,scenario,summary,batch FROM runs '
+        sql = 'SELECT created,scenario,summary,batch,size FROM runs '
         rows = self.db.execute(sql + 'WHERE batch=? ORDER BY created', (batch,)) if batch else self.db.execute(
             sql + 'ORDER BY created DESC LIMIT 50 OFFSET ?', (offset,))
-        for created, scenario, summary, group in rows:
+        for created, scenario, summary, group, size in rows:
             s = json.loads(scenario)
-            yield dict(json.loads(summary), created=created, batch=group, source=s['source'], sink=s['sink'],
+            yield dict(json.loads(summary), size=size, created=created, batch=group, source=s['source'], sink=s['sink'],
                        nodes=len(s['nodes']), links=len(s['links']))
 
     def get(self, key):
@@ -194,42 +299,173 @@ class History:
             sql += ' AND kind IN (' + ','.join('?' * len(kinds)) + ')'
         return (json.loads(row[0]) for row in self.db.execute(sql + ' ORDER BY i', (key, *kinds)))
 
-    def view(self, key, at=None, packet=None, limit=80, live=None):
-        s, summary = self.get(key)
-        if live:
-            summary = live.summary()
-        if at is None and live:
-            state = deepcopy(live.events.state)
-            at, stop = summary['elapsed'], len(live.events)
+    def points(self, key, start, end, zero=0):
+        # Coarsen only display data. Include both extrema, the count and a drill-down ID.
+        span = max(1, end - start + 1)
+        width = max((w for w in WIDTHS if w * 500 <= span), default=0)
+        if width:
+            # Only fully covered bins; read partial ends via the time index.
+            first = ((start + width - 1) // width) * width
+            last = ((end + 1) // width) * width
+            rows = self.db.execute('''SELECT t,1,ms,ms,packet FROM deliveries
+                WHERE run=? AND t>=? AND t<?
+                UNION ALL SELECT bin,n,low,high,packet FROM buckets
+                WHERE run=? AND width=? AND bin>=? AND bin<?
+                UNION ALL SELECT t,1,ms,ms,packet FROM deliveries
+                WHERE run=? AND t BETWEEN ? AND ? ORDER BY 1''',
+                (key,start,first,key,width,first,last,key,last,end))
         else:
-            at = summary['elapsed'] if at is None else min(summary['elapsed'], at)
+            rows = self.db.execute('''SELECT t,1,ms,ms,packet FROM deliveries
+                WHERE run=? AND t BETWEEN ? AND ? ORDER BY t''', (key, start, end))
+        result = []
+        last = None
+        for t, n, low, high, packet in rows:
+            bucket = max(0, t - start) * 500 // span
+            if bucket != last:
+                result.append(dict(t=max(start, t)-zero, n=n, low=low, ms=high, id=packet))
+                last = bucket
+            else:
+                point = result[-1]
+                point['n'] += n
+                point['low'] = min(low, point['low'])
+                if point['ms'] < high:
+                    point.update(ms=high, id=packet)
+        return result
+
+    def view(self, key, at=None, packet=None, limit=80, live=None, window=None):
+        s, summary = self.get(key)
+        if live and summary['status'] not in FINISHED:
+            summary = live if isinstance(live, dict) else live.summary()
+        end = self.db.execute('SELECT i,t FROM events WHERE run=? ORDER BY i DESC LIMIT 1', (key,)).fetchone()
+        horizon = max(summary['elapsed'], end[1] if end else 0)
+        summary['elapsed'] = horizon
+        if at is None:
+            at, stop = horizon, end[0] if end else 0
+        else:
+            at = min(horizon, at)
             end = self.db.execute('SELECT i FROM events WHERE run=? AND t<=? ORDER BY t DESC,i DESC LIMIT 1',
                                   (key, at)).fetchone()
             stop = end[0] if end else 0
-            row = self.db.execute('SELECT i,state FROM checkpoints WHERE run=? AND i<=? ORDER BY i DESC LIMIT 1',
-                                  (key, stop)).fetchone()
-            index, state = (row[0], json.loads(row[1])) if row else (0, initial(s))
-            for data, in self.db.execute('SELECT data FROM events WHERE run=? AND i>? AND i<=? ORDER BY i',
-                                         (key, index, stop)):
-                apply(state, json.loads(data))
-        sql = 'SELECT data FROM events WHERE run=? AND i<=? AND visible=1'
+        row = self.db.execute('SELECT i,state FROM checkpoints WHERE run=? AND i<=? AND version=? ORDER BY i DESC LIMIT 1',
+                              (key, stop, CHECKPOINT)).fetchone()
+        index, state = (row[0], json.loads(row[1])) if row else (0, initial(s))
+        for data, in self.db.execute('SELECT data FROM events WHERE run=? AND i>? AND i<=? ORDER BY i',
+                                     (key, index, stop)):
+            apply(state, json.loads(data))
+        if live and at == horizon and summary['status'] not in FINISHED:
+            summary.update(totals(state))
+        for node in state['nodes'].values():
+            if 'table' in node:
+                node['rows'] = evidence(s, summary['mode'], node['table'])
         if packet:
-            rows = self.db.execute(sql + ' AND packet=? ORDER BY i', (key, stop, packet))
+            rows = self.db.execute('''SELECT data FROM events INDEXED BY by_packet
+                WHERE run=? AND packet=? AND i<=? AND visible=1 ORDER BY i''', (key, packet, stop))
             log = [json.loads(r[0]) for r in rows]
         else:
-            rows = self.db.execute(sql + ' ORDER BY i DESC LIMIT ?', (key, stop, limit + 1))
+            rows = self.db.execute('''SELECT data FROM events INDEXED BY visible_events
+                WHERE run=? AND i<=? AND visible=1 ORDER BY i DESC LIMIT ?''', (key, stop, limit + 1))
             log = [json.loads(r[0]) for r in rows][::-1]
-        # Keep the whole-run chart separate from the cursor's counters.
-        count = summary.get('deliver', 0)
-        if not self.chart or self.chart[:2] != (key, count):
-            arrivals = self.db.execute("SELECT data FROM events WHERE run=? AND kind='deliver' ORDER BY i", (key,))
-            points = []
-            for i, (data,) in enumerate(arrivals):
-                if i % (count // 2000 + 1) == 0 or i == count - 1:
-                    event = json.loads(data)
-                    points.append(dict(t=event['t'], ms=event['ms']))
-            self.chart = (key, count, points)
-        return dict(state, summary=summary, scenario=s, at=at, log=log, arrivals=self.chart[2])
+        start, end = window or (0, horizon)
+        return dict(state, sequence=stop, summary=summary, scenario=s, at=at, log=log,
+                    arrivals=self.points(key, start, end))
+
+    def storage(self):
+        row = self.db.execute('SELECT days,mib FROM settings WHERE id=1').fetchone()
+        total = 0
+        for suffix in ('', '-wal', '-shm', '-journal'):
+            try:
+                total += Path(self.path + suffix).stat().st_size
+            except FileNotFoundError:
+                pass
+        return dict(bytes=total, days=row[0] if row else None, mib=row[1] if row else None)
+
+    def delete(self, keys):
+        require(isinstance(keys, list) and keys and all(isinstance(k, str) for k in keys), '기록을 선택하세요.')
+        with self.batch():
+            for key in keys:
+                require(self.get(key)[1]['status'] in FINISHED, '종료한 실행만 지울 수 있습니다.')
+                for table in ('events', 'deliveries', 'checkpoints', 'buckets'):
+                    self.db.execute(f'DELETE FROM {table} WHERE run=?', (key,))
+                self.db.execute('DELETE FROM runs WHERE key=?', (key,))
+        self.db.execute('VACUUM')
+        self.db.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+
+    def retention(self, days, mib):
+        for value in (days, mib):
+            require(value is None or type(value) is int and 1 <= value <= 1000000, '보존 기준을 확인하세요.')
+        self.db.execute('INSERT OR REPLACE INTO settings VALUES (1,?,?)', (days, mib))
+        return self.prune()
+
+    def prune(self):
+        row = self.db.execute('SELECT days,mib FROM settings WHERE id=1').fetchone()
+        if not row or not any(row):
+            return []
+        days, mib = row
+        expired, used = [], 0
+        for key, created, size, info in self.db.execute('SELECT key,created,size,summary FROM runs ORDER BY created DESC'):
+            if json.loads(info)['status'] not in FINISHED:
+                continue
+            used += size
+            if (days and created < time.time() - days * 86400) or (mib and used > mib * 1024**2):
+                expired.append(key)
+        if expired:
+            self.delete(expired[::-1])
+        return expired
+
+    def chunk(self, key, part=0):
+        s, summary = self.get(key)
+        require(summary['status'] in FINISHED, '종료한 기록을 선택하세요.')
+        total = self.db.execute('SELECT coalesce(max(i),0) FROM events WHERE run=?', (key,)).fetchone()[0]
+        require(0 <= part < total or part == total == 0, '조각 순서를 확인하세요.')
+        # part is the zero-based event offset. Newline records stream back through the v1 validator.
+        data = bytearray()
+        if not part:
+            data.extend(json.dumps(dict(scenario=s, summary=summary)).encode() + b'\n')
+        stop = part
+        for text, in self.db.execute('SELECT data FROM events WHERE run=? AND i>? ORDER BY i', (key, part)):
+            line = text.encode() + b'\n'
+            if len(data) + len(line) > (CHUNK_BYTES - 1024) * 3 // 4:
+                break
+            data.extend(line)
+            stop += 1
+        require(stop > part or not total, '한 이벤트가 조각 크기를 넘습니다.')
+        if part == 0 and stop == total and len(data) < CHUNK_BYTES // 2:
+            legacy = self.export([key])
+            if len(json.dumps(legacy)) <= CHUNK_BYTES:
+                return legacy
+        return dict(version=2, run=key, part=part, next=stop, total=total,
+                    digest=hashlib.sha256(data).hexdigest(), data=base64.b64encode(data).decode())
+
+    def import_chunk(self, chunk):
+        require(len(json.dumps(chunk)) <= CHUNK_BYTES, '조각은 32 MiB 이하여야 합니다.')
+        keep = False
+        try:
+            run, start, stop, total = (chunk.get(k) for k in ('run', 'part', 'next', 'total'))
+            require(isinstance(run, str) and all(type(i) is int for i in (start, stop, total))
+                    and 0 <= start < stop <= total and isinstance(chunk.get('data'), str), '조각 번호를 확인하세요.')
+            data = base64.b64decode(chunk['data'], validate=True)
+            require(data.endswith(b'\n') and data.count(b'\n') == stop-start + int(start == 0)
+                    and hashlib.sha256(data).hexdigest() == chunk.get('digest'), '손상된 조각입니다.')
+            if not self.incoming:
+                require(start == 0, '첫 조각부터 선택하세요.')
+                self.incoming = (run, total, 0, tempfile.TemporaryFile())
+            require(self.incoming[:3] == (run, total, start), '누락되거나 중복된 조각입니다.')
+            stream = self.incoming[-1]
+            stream.write(data)
+            if stop < total:
+                self.incoming = run, total, stop, stream
+                keep = True
+                return []
+            stream.seek(0)
+            header = json.loads(stream.readline())
+            require(isinstance(header, dict) and isinstance(header.get('summary'), dict)
+                    and header['summary'].get('key') == run, '실행 번호를 확인하세요.')
+            header['events'] = map(json.loads, stream)
+            return self.import_runs([header], False)
+        finally:
+            if self.incoming and not keep:
+                self.incoming[-1].close()
+                self.incoming = None
 
     def export(self, keys):
         runs = []
@@ -240,12 +476,18 @@ class History:
 
     def import_trace(self, trace):
         # Older CLI exports were bare arrays. Rebuild derived state; never load snapshots or IDs from files.
+        if isinstance(trace, dict) and trace.get('version') == 2 and 'part' in trace:
+            return self.import_chunk(trace)
         legacy = isinstance(trace, list)
         if not legacy:
             require(isinstance(trace, dict) and type(trace.get('version')) is int and trace['version'] == 1,
                     '지원하지 않는 기록 버전입니다.')
             trace = trace.get('runs')
         require(isinstance(trace, list) and 1 <= len(trace) <= 30, '실행 기록을 확인하세요.')
+        require(all(isinstance(r, dict) and isinstance(r.get('events'), list) for r in trace), '실행 기록을 확인하세요.')
+        return self.import_runs(trace, legacy)
+
+    def import_runs(self, trace, legacy):
         keys = []
         with self.db:
             self.db.execute('BEGIN')
@@ -254,7 +496,7 @@ class History:
                     s = validate(run['scenario'])
                     info = run['summary']
                     mode = info['mode']
-                    require(mode in MODES and isinstance(run['events'], list), '실행 기록을 확인하세요.')
+                    require(mode in MODES, '실행 기록을 확인하세요.')
                     summary = dict(key=secrets.token_hex(8), mode=mode, status='imported',
                                    legacy=legacy or bool(info.get('legacy')),
                                    elapsed=info['elapsed'], repeat=None, faults=[])
@@ -265,43 +507,52 @@ class History:
                         if legacy and 'fault' in e and 'fid' not in e['fault']:
                             f = e['fault']
                             e = dict(e, fault=dict(f, fid=s['faults'].index(f) + 1))
-                        validate_event(s, e, last, summary['elapsed'])
+                        validate_event(s, e, last, summary['elapsed'], mode)
                         log.append(e)
                         last = e['t']
-                    self.finish(summary | totals(log.state))
+                    stats = totals(log.state)
+                    if info.get('timing') == 1:
+                        summary['timing'] = 1
+                    else:
+                        stats.pop('planned')
+                    if summary['legacy']:
+                        stats.pop('dispatch')
+                        stats.pop('unfinished')
+                    self.finish(summary | stats, log.size)
                     keys.append(summary['key'])
             except (TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
                 raise ValueError('이벤트 형식이 맞지 않습니다.') from exc
         return keys
 
 
-def validate_event(s, e, last, end):
+def validate_event(s, e, last, end, mode):
     require(isinstance(e, dict) and type(e['t']) is int and last <= e['t'] <= end, '이벤트 시각을 확인하세요.')
     nodes = {n['id'] for n in s['nodes']}
     require(e['node'] in nodes | {''} and e.get('peer') in nodes | {None}, '노드를 확인하세요.')
-    require(e['kind'] in (HIDDEN | set(COUNTERS) | {'ready', 'exit', 'pause', 'resume', 'route', 'open', 'close',
-            'unreachable', 'receive', 'error', 'timeout', 'plan', 'fault', 'applied', 'restore', 'missed', 'drain',
-            'drained', 'skipped', 'release', 'repeat', 'repeatStop'}) - {'overflow', 'routeChanges', 'controlDrops', 'unfinished'},
-            '알 수 없는 이벤트입니다.')
+    require(e['kind'] in EVENTS, '알 수 없는 이벤트입니다.')
     if 'fault' in e:
         f = e['fault'].copy()
         require(type(f.pop('fid')) is int, '장애 번호를 확인하세요.')
         validate_fault(s, f, timed='at' in f)
     if 'id' in e:
         require(type(e['id']) is int and 0 < e['id'] < 2**53, '패킷 번호를 확인하세요.')
-    if e['kind'] == 'deliver':
+    if 'occurred' in e:
+        require(type(e['occurred']) is int and abs(e['occurred']) < 2**53, '발생 시각을 확인하세요.')
+    if e['kind'] in ('slot', 'skipped'):
+        require(type(e.get('count')) is int and 1 <= e['count'] <= 20 and type(e.get('at')) is int
+                and 0 <= e['at'] <= end, '발송 계획을 확인하세요.')
+    if e['kind'] == 'slot':
+        require(e.get('origin') in ('manual', 'repeat', 'schedule', 'interval'), '발송 종류를 확인하세요.')
+    if e['kind'] == 'signal':
+        require(e.get('peer') in nodes and type(e.get('pauseId')) is int and
+                (e.get('seenAt') is None or type(e['seenAt']) is int), '신호 시각을 확인하세요.')
+    if e['kind'] in ('deliver', 'redelivery'):
         require(type(e['ms']) is int and e['ms'] >= 0, '지연 기록을 확인하세요.')
     if e['kind'] in ('route', 'deliver', 'table'):
         require(isinstance(e['path'], list) and all(n in nodes for n in e['path']), '경로를 확인하세요.')
     if e['kind'] == 'table':
-        require(isinstance(e['costs'], dict) and any(k in e for k in ('offers', 'database', 'paths')), '경로 근거를 확인하세요.')
-        if 'offers' in e:
-            require(all(isinstance(offer['path'], list) for offer in e['offers'].values()), '경로 제안을 확인하세요.')
-        if 'paths' in e:
-            require(isinstance(e['ready'], list) and isinstance(e['paths'], list) and
-                    all(isinstance(p, list) for p in e['paths']), '고정 경로를 확인하세요.')
-        if 'database' in e:
-            require(all(isinstance(row, dict) for row in e['database'].values()), '링크 상태를 확인하세요.')
+        require(isinstance(e['costs'], dict), '경로 근거를 확인하세요.')
+        evidence(s, mode, e)
     if e['kind'] == 'pending':
         require(isinstance(e['peers'], list), 'ACK 대기를 확인하세요.')
     if e['kind'] == 'drained':
@@ -312,7 +563,7 @@ def validate_event(s, e, last, end):
         require('id' in e, '패킷 번호를 확인하세요.')
     if e['kind'] in ('open', 'close', 'queue', 'unreachable', 'flight', 'tx'):
         require(e['peer'] in nodes, '이웃을 확인하세요.')
-    if e['kind'] in ('fault', 'plan', 'restore', 'applied', 'missed'):
+    if e['kind'] in ('fault', 'plan', 'restore', 'applied', 'missed', 'restoring', 'release'):
         require('fault' in e, '장애를 확인하세요.')
     # Renderers interpolate protocol fields into table cells, attributes and inline chart coordinates.
     encoded = json.dumps(e, allow_nan=False)
