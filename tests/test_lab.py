@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from nw_sim.lab import Lab, LOCAL, Run
+from nw_sim.history import History
 from nw_sim.scenario import PRESETS, load
 
 
@@ -21,7 +22,7 @@ def matching(run, **fields):
 
 class LiveTests(unittest.IsolatedAsyncioTestCase):
     async def launch(self, s, mode='fixed'):
-        run = Run(s, mode)
+        run = Run(s, mode, History(':memory:'))
         task = asyncio.create_task(run.execute())
         self.addAsyncCleanup(self.close_run, run, task)
         await self.until(lambda: run.status == 'running')
@@ -172,7 +173,7 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
         await self.until(lambda: matching(run, kind='table', node='S')[-1]['path'] == ['S', 'A', 'T'])
 
     async def test_sequential_comparison_isolated_logs_and_reaping(self):
-        lab = Lab()
+        lab = Lab(':memory:')
         self.addAsyncCleanup(lab.close)
         lab.start(config('ring', 1000), 'compare')
         with self.assertRaises(ValueError):

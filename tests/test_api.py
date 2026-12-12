@@ -8,14 +8,14 @@ from nw_sim.scenario import PRESETS, load
 
 class ControlTests(unittest.IsolatedAsyncioTestCase):
     async def test_bad_scenario_cannot_start_processes(self):
-        api = API()
+        api = API(':memory:')
         for doc in [None, {}, {'nodes': True}, api.presets['line'] | {'source': 'unknown'}]:
             with self.assertRaises(ValueError):
                 await api.request('/api/start', {}, dict(mode='fixed', scenario=doc))
         self.assertIsNone(api.lab.task)
 
     async def test_incremental_log_and_stale_control(self):
-        api = API()
+        api = API(':memory:')
         self.addAsyncCleanup(api.lab.close)
         await api.request('/api/start', {}, dict(mode='dv', scenario=load(PRESETS / 'compare.json')))
         run = api.lab.runs[0]
@@ -36,7 +36,7 @@ class ControlTests(unittest.IsolatedAsyncioTestCase):
 
 class SandboxTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.api = API()
+        self.api = API(':memory:')
         self.addAsyncCleanup(self.api.lab.close)
         self.scenario = self.api.presets['triangle']
 
