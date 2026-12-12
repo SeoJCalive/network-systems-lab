@@ -263,7 +263,10 @@ class Run:
                     late = finished or now >= until or clock['at'] <= now
                     self.slot(fid, at, 1, 'interval', 'late' if late else None)
                 if now >= until:
-                    self.stop_repeat(fid)
+                    if 'until' in clock:
+                        self.stop_repeat(fid)
+                    else:
+                        del self.clocks[fid]
                 else:
                     deadlines.append(min(clock['at'], until))
 

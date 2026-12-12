@@ -13,7 +13,7 @@ function load(r) {
     `<span>${catalog.metrics[k].label}<b>${r[k] ?? '기록 없음'}</b><small>${r.rates[k] == null ? '—' : r.rates[k] + '건/초'}</small></span>`).join(' → ');
 }
 function interval(r) {
-  const plan = r.intervals.map((x) => x.interval ? `${x.interval} ms` : '중단').join(' → ') || (r.scenario.sends ? '예약' : '수동');
+  const plan = r.intervals.map(x => `${x.flow} ${x.interval ? x.interval+' ms' : '중단'}`).join(' · ') || (r.scenario.sends ? '예약' : '수동');
   return `계획 ${plan} · 실제 중앙값 ${ms(r.medianGap,'측정 불가')} · 최대 ${ms(r.maxGap,'측정 불가')}`;
 }
 function missing(r) {
@@ -33,7 +33,7 @@ const size = (bytes) => bytes == null ? '기록 없음' : bytes < 1048576 ? `${M
 
 function record(r) {
   return `<div class="record"><input type="checkbox" aria-label="${when(r)} 비교 선택" value="${r.key}">
-    <div><b>${r.source} → ${r.sink} · ${modes[r.mode]}</b><small>${when(r)}</small>${r.recordingError != null ? `기록 중단 ${seconds(r.recordingError)}초` : ''}</div>
+    <div><b>${r.flowCount > 1 ? '흐름 '+r.flowCount : r.source+' → '+r.sink} · ${modes[r.mode]}</b><small>${when(r)}</small>${r.recordingError != null ? `기록 중단 ${seconds(r.recordingError)}초` : ''}</div>
     <div>노드 ${r.nodes} · 링크 ${r.links}<small>${states[r.status]} · ${seconds(r.elapsed)}초</small></div>
     <div>도착 ${r.deliver ?? '—'} / ${r.send ?? '—'}<small>평균 지연 ${ms(r.latency, '—')}</small></div>
     <div>약 ${size(r.size)}<small>재전송 ${r.retry ?? '—'} · 버림 ${r.drop ?? '—'}</small></div>
@@ -228,7 +228,7 @@ export function review(api, open, copy, scope, focusFlow) {
     } else if (d.open || d.copy) {
       dialog.close();
       if (d.copy) copy(d.copy);
-      else open(d.open, d.at == null ? null : +d.at, +d.trace || null);
+      else open(d.open, d.at == null ? null : +d.at, +d.trace || null, $('compareFlow')?.value);
     } else if (d.export) {
       try {
         const part = +(d.part || 0);

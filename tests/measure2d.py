@@ -45,7 +45,7 @@ def scale(api, mode, control):
     left = sum(p.exists() for p in workers)
     print('30',len(s['links']),mode,'ready seconds',elapsed,'peak worker bytes',rss,'sent',summary['send'],
           'delivered',summary['deliver'],'left',left,flush=True)
-    assert not left and summary['status']=='stopped' and not summary['recordingError'] and summary['send']
+    assert not left and summary['status']=='stopped' and summary['recordingError'] is None and summary['send']
     if not control:
         assert elapsed <= 2 and rss <= 750_000_000
 
