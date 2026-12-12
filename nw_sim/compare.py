@@ -83,6 +83,22 @@ def interventions(history, key):
     return list(entries.values()), matched
 
 
+def traverses(fault, path):
+    rule = FAULTS[fault['type']]
+    if rule.target == 'node':
+        return fault['target'] in path
+    return any(rule.touches(fault['target'], a, b) and (not rule.directional or fault['sender'] == a)
+               for a, b in zip(path, path[1:]))
+
+
+def maximum(parts):
+    # Keep the packet drill-down paired with the slowest measured arrival.
+    slowest = max((p for p in parts if p['recovery'] is not None), key=lambda p: p['recovery'], default={})
+    return dict(route=max((p['route'] for p in parts if p['route'] is not None), default=None),
+                recovery=slowest.get('recovery'), arrival=slowest.get('arrival'),
+                opportunities=sum(p['opportunities'] for p in parts))
+
+
 def window(anchor, entries, end, events, restoring=False):
     f = anchor['fault']
     zero = anchor.get('restored') if restoring else anchor['zero']
@@ -128,6 +144,8 @@ def measure(history, key, anchor, entries, flow=None, full=False):
     first = next(iter(specs))
     parts = (history.view(key, limit=1, window=(0, 0))['byFlow'] if len(specs) > 1 else {})
     observed, manual, intervals, changes = [], [], [], []
+    sent = {fid: [] for fid in specs}
+    paths = {}
     stop = info['elapsed']
     reasons = Counter()
     for e in history.events(key, 'unreachable', 'reachable', 'route', 'send', 'deliver', 'slot',
@@ -147,10 +165,20 @@ def measure(history, key, anchor, entries, flow=None, full=False):
         elif kind == 'route':
             for fid in e.get('flows', [first]):
                 if e['node'] == specs[fid]['source']:
+                    if anchor and t < anchor['request']:
+                        paths[fid] = e['path']
                     observed.append((t, dict(e, flow=fid)))
                     changes.append(dict(flow=fid, t=t-zero, received=e['t'], path=e['path']))
         else:
-            observed.append((t, e))
+            if kind == 'send':
+                sent[e.get('flow', first)].append(t)
+            if anchor and t >= anchor['request']:
+                observed.append((t, e))
+    if s['duration']:
+        stop = min(stop, s['duration'])
+    affected = [fid for fid, path in paths.items() if anchor and traverses(anchor['fault'], path)]
+    if anchor and not parts and first not in paths:  # Older single-flow logs may have no initial route.
+        affected.append(first)
     observed.sort(key=lambda item: item[0])
     # Limit sampling before binning. Keep the full-resolution seek key separate from displayed offsets.
     low, high = 0, info['elapsed']
@@ -161,19 +189,34 @@ def measure(history, key, anchor, entries, flow=None, full=False):
         info['planned'] = None
         if info.get('legacy'):
             info['dispatch'] = None
-    def metrics(counts, events):
-        times = [t for t, e in events if e['kind'] == 'send']
+    def metrics(counts, events, fid=None):
+        times = sent[fid] if fid else sorted(t for times in sent.values() for t in times)
         gaps = [b-a for a, b in zip(times, times[1:])] if info.get('timing') else []
         rates = {k: round(counts[k]*1000/stop, 2) if counts.get(k) is not None and stop else None
                  for k in ('planned', 'dispatch', 'send', 'deliver')}
-        values = dict(counts, rates=rates, throughput=rates['deliver'],
+        sql = 'SELECT count(*), min(t) FROM deliveries WHERE run=?' + (' AND flow=?' if fid else '')
+        args = (key, fid) if fid else (key,)
+        arrivals, initial = history.db.execute(sql + ' AND t>=0 AND t<?', (*args, stop)).fetchone()
+        if initial is None:
+            initial = history.db.execute(sql, args).fetchone()[1]
+        rates['deliver'] = round(arrivals*1000/stop, 2) if stop else None
+        values = dict(counts, rates=rates, throughput=rates['deliver'], loadMs=stop, loadDelivered=arrivals,
                       deliveryRate=round(100*counts['deliver']/counts['send'], 2) if counts.get('send') else None,
                       medianGap=median(gaps) if gaps else None, maxGap=max(gaps, default=None),
                       detection=None, route=None, recovery=None, arrival=None, opportunities=0,
-                      firstArrival=next((t for t, e in events if e['kind'] == 'deliver'), None))
+                      firstArrival=initial)
         if anchor:
+            targets = [k for k in affected if not fid or k == fid]
+            # Detection is link-level. Never mix packet or route events across flows.
+            if not targets or (parts and not fid):
+                events = [(t, e) for t, e in events if e['kind'] in ('reachable', 'unreachable')]
             args = anchor, entries, info['elapsed']+1, events
-            values.update(window(*args), restored=window(*args, restoring=True))
+            values.update(window(*args), restored=window(*args, restoring=True), affected=targets)
+            if parts and not fid:
+                selected = [by_flow[k] for k in targets]
+                values.update(maximum(selected))
+                if values['restored']:
+                    values['restored'].update(maximum([p['restored'] for p in selected]))
         return values
     plans = [e['fault'] for e in history.events(key, 'plan')]
     if plans:
@@ -182,7 +225,7 @@ def measure(history, key, anchor, entries, flow=None, full=False):
     by_flow = {}
     for fid, part in parts.items():
         events = [(t, e) for t, e in observed if e.get('flow', fid) == fid]
-        by_flow[fid] = dict(metrics(totals(part), events), misses=part.get('misses', {}))
+        by_flow[fid] = dict(metrics(totals(part), events, fid), misses=part.get('misses', {}))
     selected = flow if flow in parts else None
     result = metrics(info, observed)
     if selected:

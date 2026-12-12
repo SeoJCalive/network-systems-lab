@@ -34,7 +34,7 @@ METRICS = {
     'controlDrops': Metric('drop', '제어 메시지 버림', add=lambda s, e: int('id' not in e)),
     'unfinished': Metric('drained', '미완료', add=lambda s, e: len(e['remaining'])),
     'deliveryRate': Metric(None, '고유 도착률', '%'),
-    'throughput': Metric(None, '초당 도착 수', '건/초'),
+    'throughput': Metric(None, '부하 중 도착', '건/초'),
     'firstArrival': Metric(None, '실행 시작 → 첫 도착', 'ms'),
     'recovery': Metric(None, '첫 도착까지', 'ms'),  # Computed in the selected fault window.
 }
