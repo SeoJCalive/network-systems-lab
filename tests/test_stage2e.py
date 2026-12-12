@@ -59,6 +59,50 @@ class Comparison(unittest.TestCase):
                 self.assertEqual(r['byFlow']['F2']['route'], 2 if key == 'both' else None)
 
 
+    def test_copy_hour(self):
+        s = triangle() | dict(duration=3600000, flows=[dict(triangle()['flows'][0], id=f'F{i}') for i in range(8)],
+                              faults=[dict(type='cut', target='A:T', at=2*i, duration=1) for i in range(101)])
+        r = Run(s, 'ls', self.h)
+        r.traffic()
+        with self.h.batch():
+            for at in range(0, s['duration'], 100):
+                for flow in r.flows:
+                    r.events.append(dict(t=at, node='', kind='slot', at=at, flow=flow, count=1, origin='interval'))
+        r.status, r.end = 'finished', s['duration']
+        self.h.finish(r.summary())
+        new = conditions(self.h, r.key)
+        self.assertEqual(new['sends'], [])
+        self.assertEqual(len(new['faults']), 101)
+        self.assertEqual(sum(len(range(p['at'], p['until'], p['interval'])) for p in
+                             (f['pattern'] for f in new['flows'])), 288000)
+        copies = [Run(new, 'ls', self.h) for _ in range(2)]
+        for item in copies:
+            item.traffic()
+            self.h.finish(item.summary())
+        for result in [new, self.h.view(copies[0].key), compare(self.h, [x.key for x in copies])]:
+            self.assertLess(len(json.dumps(result)), 128000)
+
+    def test_copy_restart_and_partial_phase(self):
+        r = Run(triangle(), 'ls', self.h)
+        r.traffic()
+        r.end = 420
+        r.stop_repeat('F1')
+        r.log('', 'slot', at=420, count=3, origin='manual', flow='F1')
+        r.end = 600
+        r.log('', 'repeat', flow='F1', interval=250)
+        r.end = 1000
+        self.h.finish(r.summary())
+        s = conditions(self.h, r.key, 75, 975)
+        self.assertEqual(s['sends'], [dict(flow='F1', at=345, count=3)])
+        self.assertEqual(s['flows'][0]['pattern'], dict(type='repeat', at=25, until=345, interval=100))
+        new = Run(s, 'ls', self.h)
+        sends = new.traffic()
+        for at in range(1001):
+            new.end = at
+            new.dispatch_due(sends, at, [], False)
+        self.assertEqual([x['at'] for x in new.events if x['kind']=='slot' and x['flow']=='F1'],
+                         [25,125,225,325,345,525,775])
+
 class Storage(unittest.IsolatedAsyncioTestCase):
     async def test_delete_while_active_and_limit(self):
         api = API(':memory:')

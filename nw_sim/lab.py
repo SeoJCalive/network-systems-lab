@@ -46,6 +46,7 @@ class Run:
         self.flows = {f['id']: f for f in flows(self.scenario)}
         self.first = next(iter(self.flows))
         self.clocks = {}
+        self.periods = {fid: [] for fid in self.flows}
         self.history = history or History()
         self.batch = batch
         self.recording_error = None
@@ -63,8 +64,13 @@ class Run:
         self.stop = asyncio.Event()
         self.status = 'starting'
         self.events = self.history.create(self.scenario, dict(key=self.key, mode=mode, status='starting', elapsed=0), batch)
+        self.backlog = []
         for fault in self.scenario['faults']:
             self.schedule(fault)
+        if len(self.scheduled) > 100:
+            self.scheduled.sort(key=lambda f: f['at'])
+            self.backlog = self.scheduled[:99:-1]
+            del self.scheduled[100:]
 
     @property
     def elapsed(self):
@@ -206,10 +212,10 @@ class Run:
         src = self.flows[self.flow_id(flow)]['source']
         return src in self.ready and src in self.channels and src not in self.paused and src not in self.manual
 
-    def stop_repeat(self, flow=None):
+    def stop_repeat(self, flow=None, at=None):
         fid = self.flow_id(flow)
         self.clocks.pop(fid, None)
-        self.log('', 'repeatStop', flow=fid)
+        self.log('', 'repeatStop', flow=fid, at=self.elapsed if at is None else at)
         self.wake.set()
 
     def send_packets(self, count=1, interval=None, flow=None):
@@ -221,7 +227,7 @@ class Run:
             number({'interval': interval}, 'interval', 100, 10000)
             require(count == 1 and fid not in self.clocks, 'Expected one active interval per flow')
             self.clocks[fid] = dict(interval=interval, at=now + interval)
-            self.log('', 'repeat', flow=fid, interval=interval)
+            self.log('', 'repeat', flow=fid, interval=interval, at=now)
             self.wake.set()
         self.slot(fid, now, count, 'repeat' if interval else 'manual')
 
@@ -240,6 +246,8 @@ class Run:
 
     def traffic(self):
         sends = {fid: [] for fid in self.flows}
+        for item in reversed(self.scenario.get('repeats', ())):
+            self.periods[item['flow']].append(item)
         for item in self.scenario.get('sends', ()):
             sends[item.get('flow', self.first)].append(item)
         for fid, flow in self.flows.items():
@@ -260,21 +268,33 @@ class Run:
                 self.slot(fid, item['at'], item['count'], 'schedule', 'late' if late else None)
             if items:
                 deadlines.append(items[-1]['at'])
-            clock = self.clocks.get(fid)
-            if clock:
+            periods = self.periods[fid]
+            while True:
+                clock = self.clocks.get(fid)
+                if not clock:
+                    if not periods:
+                        break
+                    if periods[-1]['at'] > now:
+                        deadlines.append(periods[-1]['at'])
+                        break
+                    self.clocks[fid] = clock = periods.pop().copy()
+                    self.log('', 'repeat', flow=fid, at=clock['at'], interval=clock['interval'], automatic=True)
                 until = clock.get('until', self.scenario['duration'] or float('inf'))
+                if periods:
+                    until = min(until, periods[-1]['at'])
                 while clock['at'] <= now and clock['at'] < until:
                     at = clock['at']
                     clock['at'] += clock['interval']
                     late = finished or now >= until or clock['at'] <= now
                     self.slot(fid, at, 1, 'interval', 'late' if late else None)
                 if now >= until:
-                    if 'until' in clock:
-                        self.stop_repeat(fid)
+                    if 'until' in clock or periods:
+                        self.stop_repeat(fid, until)
                     else:
                         del self.clocks[fid]
                 else:
                     deadlines.append(min(clock['at'], until))
+                    break
 
     def identify(self, fault):
         self.fault_id += 1
@@ -296,7 +316,8 @@ class Run:
                 f['duration'] = min(f['duration'], end - now)
             validate_fault(self.scenario, f, timed=True)
             require(f['at'] >= now, '시작 시각이 지났습니다.')
-            require(sum(e['at'] + e['duration'] > now for e in self.scheduled) < 100, '장애 예약은 100개까지 가능합니다.')
+            require(not self.backlog and sum(e['at'] + e['duration'] > now for e in self.scheduled) < 100,
+                    '대기·진행 중인 예약은 100개까지 가능합니다.')
             self.schedule(f)
             return
         validate_fault(self.scenario, fault)
@@ -381,6 +402,12 @@ class Run:
 
     def due(self, previous, now):
         active, deadlines = [], []
+        if self.backlog:
+            free = 100 - sum(f['at'] + f['duration'] > now for f in self.scheduled)
+            while self.backlog and free:
+                item = self.backlog.pop()
+                self.scheduled.append(item)
+                free -= item['at'] + item['duration'] > now
         for f in self.scheduled:
             start = f['at']
             stop = start + f['duration']

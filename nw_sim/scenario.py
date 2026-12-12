@@ -60,7 +60,7 @@ def check_pattern(p, end):
 
 def validate(s):
     require(isinstance(s, dict), '망 설정을 확인하세요.')
-    options = ('remember', 'sends', 'routing', 'flows', 'limitMiB')
+    options = ('remember', 'sends', 'routing', 'flows', 'limitMiB', 'repeats')
     if 'limitMiB' in s:
         number(s, 'limitMiB', 1, 16384)
     if 'flows' in s:
@@ -101,7 +101,18 @@ def validate(s):
         ids.add(fid)
         pair(flow['source'], flow['destination'])
         check_pattern(flow['pattern'], end)
-    # At most eight clocks, each at most 10 Hz, even after a manual restart.
+    # Subsequent periods after an interrupted/restarted repeat. Only one clock per flow.
+    if 'repeats' in s:
+        stops = {f['id']: f['pattern'].get('until', end) if f['pattern']['type'] == 'repeat' else 0
+                 for f in flows(s)}
+        for item in group(s, 'repeats', 0, 10000):
+            fields(item, 'flow type interval at until')
+            p = item.copy()
+            fid = p.pop('flow')
+            require(isinstance(fid, str) and fid in ids and p['type'] == 'repeat', 'Unknown repeat')
+            check_pattern(p, end)
+            require(p['at'] >= stops[fid], '반복 시간이 겹칩니다.')
+            stops[fid] = p['until']
     if 'sends' in s:
         for item in group(s, 'sends', 0, 100000):
             fields(item, 'at count flow' if isinstance(item, dict) and 'flow' in item else 'at count')
@@ -121,8 +132,14 @@ def validate(s):
         require(key not in edges, f'Duplicate link {key}')
         edges.add(key)
         number(link, 'ms', 1, 1000)
-    for f in group(s, 'faults', 0, 100):
+    bounds = []
+    for f in group(s, 'faults', 0, 10000):
         validate_fault(s, f, timed=True)
+        bounds.extend([(f['at'], 1), (f['at']+f['duration'], -1)])
+    active = 0
+    for _, change in sorted(bounds):
+        active += change
+        require(active <= 100, '동시에 진행할 장애는 100개까지 가능합니다.')
     return s
 
 

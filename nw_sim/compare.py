@@ -13,12 +13,23 @@ def conditions(history, key, start=0, end=None):
     s['routing'] = info['mode']
     planned, manual, sends = [], {}, []
     stop = info['elapsed']
+    patterns = {f['id']: [] for f in flows(s)}
+    first = next(iter(patterns))
     send = 'slot' if info.get('timing') else 'send' if info.get('legacy') else 'dispatch'
-    for e in history.events(key, 'plan', 'fault', 'release', 'restore', send, 'drain', 'skipped'):
+    for e in history.events(key, 'plan', 'fault', 'release', 'restore', send, 'drain', 'skipped', 'repeat', 'repeatStop'):
         kind, t = e['kind'], e['t']
         if kind == 'drain':
             stop = t
+        elif kind in ('repeat', 'repeatStop') and send == 'slot':
+            periods = patterns[e.get('flow', first)]
+            at = e.get('at', t)
+            if periods:
+                periods[-1].setdefault('until', at)
+            if kind == 'repeat':
+                periods.append(dict(type='repeat', at=at, interval=e['interval']))
         elif kind == send or (kind == 'skipped' and send != 'slot'):
+            if kind == 'slot' and e['origin'] in ('interval', 'repeat') and patterns[e.get('flow', first)]:
+                continue
             at = e.get('at', t)
             if at < start or end is not None and at >= end:
                 continue
@@ -53,9 +64,24 @@ def conditions(history, key, start=0, end=None):
         s['duration'] = max(1000, end-start) if end-start <= 3600000 else None
     else:
         require(not start, '끝 시각을 지정하세요.')
+    if 'flows' in s or any(patterns.values()):
+        s['flows'] = flows(s)
+    s.pop('repeats', None)
     s.update(sends=sends, faults=sorted(faults, key=lambda f: f['at']))
     for f in s.get('flows', []):
-        f['pattern'] = dict(type='manual')  # slots already include automatic and interrupted repeats
+        f['pattern'] = dict(type='manual')
+        for p in patterns[f['id']]:
+            # Keep the original phase, including when the selection starts between slots.
+            step = p['interval']
+            at = p['at'] + max(0, (start - p['at'] + step - 1) // step) * step
+            until = min(stop, end or stop, p.get('until', stop), start + (s['duration'] or stop))
+            if at >= until:
+                continue
+            period = dict(type='repeat', at=at-start, interval=step, until=until-start)
+            if f['pattern']['type'] == 'manual':
+                f['pattern'] = period
+            else:
+                s.setdefault('repeats', []).append(dict(period, flow=f['id']))
     if s['duration'] is not None:
         s['duration'] = max([s['duration'], *(item['at']+1 for item in sends),
                              *(f['at']+f['duration'] for f in faults)])

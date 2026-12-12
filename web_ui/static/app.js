@@ -63,6 +63,7 @@ $('removeFlow').onclick = () => {
   remember();
   const first = s.flows[0].id;
   s.flows = s.flows.filter(f => f.id !== editing);
+  if (s.repeats) s.repeats = s.repeats.filter(x => x.flow !== editing);
   if (s.sends) s.sends = s.sends.filter(x => (x.flow || first) !== editing);
   focusFlow(s.flows[0].id);
 };
@@ -517,7 +518,8 @@ function inspect(view, faults) {
     else if (!$('valueField').hidden && !$('value').validity.valid) invalid = `1~${$('value').max} 사이의 정수를 입력하세요.`;
     else if (schedule && (!$('at').validity.valid || millis('at') <= (view?.summary.elapsed ?? -1))) invalid = '시작 시각을 확인하세요.';
     else if (schedule && s.duration && millis('at') + millis('duration') > s.duration) invalid = '실행 시간 안으로 정하세요.';
-    else if (schedule && (view?.summary.reserved ?? s.faults.length) >= 100) invalid = '대기·진행 중인 예약은 100개까지 가능합니다.';
+    else if (schedule && view?.summary.reserved >= 100) invalid = '대기·진행 중인 예약은 100개까지 가능합니다.';
+    else if (schedule && !view && s.faults.length >= 10000) invalid = '장애 일정은 10,000개까지 저장할 수 있습니다.';
     else if (schedule && !$('duration').validity.valid) invalid = '기간은 0.001초 이상입니다.';
   }
   $('inject').disabled = !!invalid;
@@ -642,6 +644,7 @@ function lastPlan() {
   let end = 0;
   for (const f of s.faults) end = Math.max(end, f.at + f.duration);
   for (const {pattern:p} of s.flows || []) if (p.at != null) end = Math.max(end, p.until || p.at + 1);
+  for (const item of s.repeats || []) end = Math.max(end, item.until);
   for (const item of s.sends || []) end = Math.max(end, item.at + 1);
   return end;
 }
@@ -651,16 +654,22 @@ function plans() {
   if (s.sends?.length) items.push(`<div>전송 ${s.sends.reduce((n, x) => n + x.count, 0)}건
     <details><summary>시각별 전송</summary>${s.sends.map((x, i) => `<div>${x.flow || flows()[0].id} · ${seconds(x.at)}초 · ${x.count}건
     <button data-unsend="${i}">삭제</button></div>`).join('')}</details><button data-unsend="all">전송 일정 비우기</button></div>`);
+  for (const f of s.flows || []) {
+    const p = f.pattern;
+    if (p.type === 'repeat') items.push(`<div>${f.id} · ${seconds(p.at)}–${p.until ? seconds(p.until)+'초' : '종료'} · ${p.interval} ms마다</div>`);
+  }
+  s.repeats?.forEach((p,i) => items.push(`<div>${p.flow} · ${seconds(p.at)}–${seconds(p.until)}초 · ${p.interval} ms마다 <button data-period="${i}">삭제</button></div>`));
   update('plans', items.join(''));
   $('scheduleFault').disabled = !s.nodes.length;
   $('scheduleSend').disabled = !$('sendAt').validity.valid || !!validation() || $('delivery').value === 'repeat'
     || ($('delivery').value === 'batch' && !$('amount').validity.valid) || (s.duration && millis('sendAt') >= s.duration);
 }
 $('plans').onclick = (event) => {
-  const { remove, unsend } = event.target.dataset;
-  if (remove == null && unsend == null) return;
+  const { remove, unsend, period } = event.target.dataset;
+  if (remove == null && unsend == null && period == null) return;
   remember();
-  if (remove != null) s.faults.splice(+remove, 1);
+  if (period != null) s.repeats.splice(+period, 1);
+  else if (remove != null) s.faults.splice(+remove, 1);
   else if (unsend === 'all') delete s.sends;
   else s.sends.splice(+unsend, 1);
   syncFlows();
