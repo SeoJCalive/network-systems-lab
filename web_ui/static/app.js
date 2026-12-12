@@ -363,7 +363,11 @@ function choose(action) {
 }
 $('add').onclick = () => choose('add');
 $('connect').onclick = () => choose('connect');
-document.onkeydown = (e) => { if (e.key === 'Escape') select(); };
+ document.onkeydown = (e) => {
+   if (e.key !== 'Escape' || $('examples').matches(':popover-open')) return;
+   if ($('workbench').getAttribute('aria-pressed') === 'false') records.back();
+   else select();
+ };
 
 $('pin').onchange = () => {
   remember();
@@ -569,7 +573,8 @@ function render() {
   if (batchId && busy) $('status').textContent = `${progress} · ${$('mode').selectedOptions[0].text} · ${states[r?.status] || states.starting}`;
   $('run').disabled = !!past || !!pending || ((!busy || draft) && !!validation());
   $('run').hidden = !!archive;
-  $('records').disabled = !!pending;
+   $('records').disabled = !!pending;
+   $('results').disabled = !!pending || busy;
   $('draft').hidden = !busy || !!batchId || !!past;
   $('draft').disabled = !!pending;
   $('draft').textContent = draft ? '실행 화면으로' : '초안 편집';
@@ -709,9 +714,9 @@ $('modes').onclick = () => {
   $('trialInterval').value = $('interval').value || s.interval;
   $('autoSend').hidden = !!s.sends?.length || !!s.flows;
   $('trialInfo').textContent = `장애 ${s.faults.length}건 · 시드 ${s.seed} · ${s.flows ? '흐름 일정' : s.sends?.length ? '예약한 전송만 실행' : '간격 반복'}`;
-  $('trials').showModal();
+   records.setup();
 };
-$('cancelTrials').onclick = () => $('trials').close();
+ $('cancelTrials').onclick = () => records.back();
 $('startTrials').onclick = () => {
   if (['trialEnd', 'trialsCount', 'trialInterval'].some((id) => !$(id).reportValidity())) return;
   const scenario = { ...s, duration: millis('trialEnd'), interval: +$('trialInterval').value };
@@ -763,7 +768,7 @@ async function copy(key, range) {
     if (range) notice(`${seconds(range[0])}–${seconds(range[1])}초를 0초부터 복사했습니다. 경계에 걸친 장애는 구간 안의 시간만 남겼습니다.`);
   } catch (e) { notice(e.message); }
 }
-const records = review(api, openRecord, copy, () => scope, focusFlow);
+ const records = review(api, openRecord, copy, () => scope);
 $('records').onclick = () => records.list();
 $('copy').onclick = () => copy(frame.summary.key);
 
@@ -872,7 +877,7 @@ async function poll(initial = false) {
       if (!busy && !past && selected === partition) select();
       else render();
     }
-    document.querySelector('main').hidden = false;
+     document.querySelector('main').hidden = $('workbench').getAttribute('aria-pressed') === 'false';
     if (busy) timer = setTimeout(poll, 120);
   } catch (e) {
     if (ticket !== request) return;

@@ -10,6 +10,11 @@
   <body>
     <header>
       <h1>Network Systems Lab</h1>
+      <nav class="row" aria-label="화면">
+        <button id="workbench" aria-pressed="true">망 편집·실행</button>
+        <button id="records" aria-pressed="false">실행 기록</button>
+        <button id="results" aria-pressed="false">비교</button>
+      </nav>
       <div class="row files">
         <button id="new">새 망</button>
         <button id="example" popovertarget="examples">예제 ▾</button>
@@ -18,7 +23,6 @@
         <input type="file" id="networkFile" accept=".json" hidden>
       </div>
       <div class="row launch">
-        <button id="records">실행 기록</button>
         <button id="copy" hidden>조건 복사</button>
         <button id="draft" hidden>초안 편집</button>
         <button id="return" hidden>실시간으로</button>
@@ -165,12 +169,17 @@
         </section>
       </section>
     </main>
-    <dialog id="review" aria-labelledby="reviewTitle">
-      <div class="row heading"><h2 id="reviewTitle">실행 기록</h2><button id="closeReview">닫기</button></div>
-      <div id="reviewError" role="alert"></div><div id="content"></div>
+    <section id="review" hidden aria-labelledby="reviewTitle">
+      <div class="row heading"><h2 id="reviewTitle">실행 기록</h2><button id="closeReview">지도로 돌아가기</button></div>
+      <div id="reviewError" role="alert"></div>
+      <div id="content">
+        <div id="confirmation" class="row" hidden><span></span><button id="cancelDelete">취소</button><button id="acceptDelete">삭제</button></div>
+        <div id="listing"></div>
+        <div id="comparison" hidden></div>
+      </div>
       <input id="traceFile" type="file" accept=".json" multiple hidden>
-    </dialog>
-    <dialog id="trials" aria-labelledby="trialTitle">
+    </section>
+    <section id="trials" hidden aria-labelledby="trialTitle">
       <h2 id="trialTitle">세 방식 비교</h2>
       <label>비교 대상 <select id="axis"><option value="compare">라우팅</option><option value="reliability">신뢰성</option></select></label>
       <p id="trialOrder"></p>

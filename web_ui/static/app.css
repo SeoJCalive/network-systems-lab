@@ -287,10 +287,17 @@ th:last-child, td:last-child { text-align: right; padding-right: 0; }
   #history .row { gap: 6px; }
   #history h2 { font-size: 15px; }
 }
-header, .files, .launch, #plan .row, dialog .row { flex-wrap: wrap; }
+header, .files, .launch, #plan .row, #review .row, #trials .row { flex-wrap: wrap; }
+nav.row { gap: 0; }
+nav button + button { margin-left: -1px; }
+body:has(main[hidden]) :is(.files, .launch button) { display: none; }
+#confirmation { position: sticky; top: 0; background: white; border-block: 1px solid; padding: 8px; z-index: 1; }
+#review { padding-block: 8px 24px; }
+#review label { max-width: 100%; }
+#trials { max-width: 100%; margin: 12px auto; border: 1px solid; padding: 18px; }
 header { gap: 16px; }
 .files, .launch { gap: 8px; }
-#examples, dialog { border: 1px solid; background: white; color: black; }
+#examples { border: 1px solid; background: white; color: black; }
 #examples { position: fixed; inset: auto; margin: 0; padding: 0; width: 282px; }
 #examples button { width: 100%; border: 0; text-align: left; line-height: 1.35; padding: 6px 14px; }
 #examples button + button { border-top: 1px solid #aaa; }
@@ -303,17 +310,14 @@ header { gap: 16px; }
 #plans div, .trials > div, #trials label { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
 #plans div, .trials > div { border-top: 1px solid #bbb; padding: 6px 0; }
 #plans div:first-child { margin-top: 10px; }
-#plans button, dialog button, dialog select { min-height: 32px; padding: 4px 10px; }
+#plans button, #review button, #review select { min-height: 32px; padding: 4px 10px; }
 #plane { flex-wrap: wrap; }
 .observing .files, .observing .tools button:disabled, #reviewError:empty { display: none; }
 body:has(main.observing) .files, main:has(#send[hidden]) .sender :is(select,label) { display: none; }
 #trials { width: 430px; }
 #trials > * + * { margin-top: 18px; }
 #trials .row, .heading { justify-content: space-between; }
-dialog { width: min(1150px, 95vw); max-height: 94vh; padding: 20px 26px; font: inherit; }
-dialog::backdrop { background: rgb(255 255 255 / 88%); }
-dialog h2 { font-size: 21px; }
-dialog h3 { font-size: 16px; margin: 16px 0 4px; }
+#review h3 { font-size: 16px; margin: 16px 0 4px; }
 .heading { padding-bottom: 12px; border-bottom: 1px solid; }
 .actions { padding-block: 12px; justify-content: space-between; }
 .actions span { margin-left: auto; }
@@ -356,7 +360,7 @@ dialog h3 { font-size: 16px; margin: 16px 0 4px; }
   .load small { grid-column: 1 / -1; }
 }
 .changes { max-height: 92px; overflow-y: auto; }
-.changes button { display: block; border: none; padding: 2px 0; min-height: 24px; margin: auto; }
+.changes button { display: block; border: none; padding: 2px 0; min-height: 24px; margin: auto; white-space: normal; }
 .note { font-size: 13px; margin-top: 16px; }
 #reviewError { padding-block: 8px; }
 summary { cursor: pointer; }
@@ -364,7 +368,6 @@ summary { cursor: pointer; }
   .record { grid-template-columns: 22px 1fr 1fr; gap: 7px; }
   .record input { grid-row: span 3; }
   .record .row { grid-column: 2 / -1; gap: 6px; }
-  dialog { padding: 12px; max-width: none; }
 }
 @media (max-width: 630px) {
   header { gap: 8px; }

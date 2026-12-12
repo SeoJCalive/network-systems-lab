@@ -141,23 +141,41 @@ function trials({ runs, spread, faults, flowSpread, flow, axis }) {
       <span>첫 도착 ${faults.length ? recovery(r) : '측정 불가'}</span></div>`).join('')}</div>`;
 }
 
-export function review(api, open, copy, scope, focusFlow) {
-  const dialog = $('review'), content = $('content');
+export function review(api, open, copy, scope) {
+  const content = $('content'), listing = $('listing'), comparison = $('comparison');
   const chosen = new Set();
-  let query, offset;
+  let query, offset, version = 0, resultTitle, scroll = 0;
   const error = (e) => { $('reviewError').textContent = e.message; };
-  function show(title) {
+  function show(page, title = '') {
+    const main = document.querySelector('main');
+    if (!main.hidden) scroll = window.scrollY;
+    main.hidden = page !== 'workbench';
+    $('review').hidden = !title;
+    $('trials').hidden = !!title || page !== 'results';
+    listing.hidden = page !== 'records';
+    comparison.hidden = page !== 'results';
+    $('confirmation').hidden = true;
     $('reviewTitle').textContent = title;
     $('reviewError').textContent = '';
-    if (!dialog.open) dialog.showModal();
-    dialog.scrollTop = 0;
+    for (const button of document.querySelectorAll('nav button')) button.setAttribute('aria-pressed', button.id === page);
+    window.scrollTo(0, main.hidden ? 0 : scroll);
+    return ++version;
   }
+  const back = () => show('workbench');
+  $('workbench').onclick = $('closeReview').onclick = back;
+  $('results').onclick = () => {
+    if (resultTitle) show('results', resultTitle);
+    else if (!$('modes').hidden && !$('modes').disabled) $('modes').click();
+    else list();
+  };
   async function list(page = 0) {
-    show('실행 기록');
+    const ticket = show('records', '실행 기록');
+    listing.textContent = '기록을 불러오는 중…';
     try {
       offset = page;
       const { records, storage, busy } = await api(`history?offset=${page}`);
-      content.innerHTML = `<div class="row actions"><b>DB와 보조 파일 ${size(storage.bytes)}</b>
+      if (ticket !== version) return;
+      listing.innerHTML = `<div class="row actions"><b>기록 저장 공간 ${size(storage.bytes)}</b>
         <button id="import">기록 가져오기</button><span id="choice"></span>
         <button id="compare">선택 비교</button><button id="removeRecords">선택 삭제</button></div>
         <div class="row retention"><label><input type="checkbox" id="retain" ${storage.days || storage.mib ? 'checked' : ''}> 자동 정리</label>
@@ -169,11 +187,13 @@ export function review(api, open, copy, scope, focusFlow) {
           ? `<div class="group"><button data-batch="${r.batch}">세 방식 결과 보기</button></div>` : '') + record(r)).join('') || '아직 실행 기록이 없습니다.'}</div>
         <div class="row pages">${page ? '<button id="prev">이전</button>' : ''}${records.length === 50 ? '<button id="next">다음</button>' : ''}</div>`;
       if (busy) {
-        for (const control of content.querySelectorAll('#saveRetention,#import,[data-open],[data-copy],[data-batch],[data-export]')) control.disabled = true;
+        for (const control of listing.querySelectorAll('#saveRetention,#import,[data-open],[data-copy],[data-batch],[data-export]')) control.disabled = true;
         for (const button of content.querySelectorAll('[data-delete]:disabled')) button.closest('.record').querySelector('input').disabled = true;
       }
       select();
-    } catch (e) { error(e); }
+    } catch (e) {
+      if (ticket === version) { listing.textContent = ''; error(e); }
+    }
   }
   function select() {
     for (const box of content.querySelectorAll('.record input')) {
@@ -185,25 +205,36 @@ export function review(api, open, copy, scope, focusFlow) {
     $('compare').disabled = $('import').disabled || chosen.size !== 2;
 
   }
-  async function compare(params, index = 0, selected = scope(), full = false) {
+  async function compare(params, index = 0, selected, full = false) {
+    const ticket = show('results', '실행 비교');
+    resultTitle = null;
+    comparison.textContent = '기록을 비교하는 중…';
     query = params;
     try {
-      const data = await api(`compare?${params}&anchor=${index}&flow=${selected}&full=${+full}`);
+      const data = await api(`compare?${params}&anchor=${index}&flow=${selected || ''}&full=${+full}`);
+      if (ticket !== version) return;
       const batch = params.startsWith('batch=');
-      show(batch ? data.axis === 'reliability' ? '신뢰성 비교' : '세 방식 비교' : '실행 비교');
       const ids = Object.keys(data.flowSpread);
-      const filter = ids.length ? `<label>흐름 <select id="compareFlow"><option value="">전체</option>${ids.map(id => `<option ${selected===id?'selected':''}>${id}</option>`).join('')}</select></label>` : '';
-      content.innerHTML = `<div class="row actions"><button id="list">실행 기록</button>${filter}
-        ${!batch && data.faults.length ? `<label><input type="checkbox" id="full" ${full?'checked':''}>전체 보기</label>` : ''}${data.faults.length ?
-        `<label>기준 장애　<select id="anchor">${data.faults.map((f, i) => `<option value="${i}" ${i === index ? 'selected' : ''}>${i + 1}. ${fault(f)}</option>`).join('')}</select></label>` : '공통 장애 없음'}</div>
+      if (selected == null && ids.length) {
+        const affected = new Set(data.runs.flatMap(r => r.affected || []));
+        const choice = affected.size === 1 ? [...affected][0] : scope();
+        if (ids.includes(choice) && (!affected.size || affected.has(choice))) return compare(params, index, choice, full);
+      }
+      resultTitle = batch ? data.axis === 'reliability' ? '재전송 방식 비교' : '경로 선택 방식 비교' : '실행 비교';
+      $('reviewTitle').textContent = resultTitle;
+      const filter = ids.length ? `<label>비교할 흐름 <select id="compareFlow"><option value="">모든 흐름</option>${ids.map(id => {
+        const f = data.runs[0].scenario.flows?.find(x => x.id === id);
+        return `<option value="${id}" ${selected===id?'selected':''}>${id} · ${f?.source || data.runs[0].scenario.source} → ${f?.destination || data.runs[0].scenario.sink}</option>`;
+      }).join('')}</select></label>` : '';
+      comparison.innerHTML = `<div class="row actions"><button id="list">다른 기록 선택</button>${filter}
+        ${!batch && data.faults.length ? `<label><input type="checkbox" id="full" ${full?'checked':''}>실행 전체 시간</label>` : ''}${data.faults.length ?
+        `<label>기준 장애 <select id="anchor">${data.faults.map((f, i) => `<option value="${i}" ${i === index ? 'selected' : ''}>${i + 1}. ${fault(f)}</option>`).join('')}</select></label>` : '공통 장애 없음'}</div>
         ${batch ? trials(data) : pair(data.runs, data.faults.length)}
-        <p class="note">초당 도착 수는 전송을 멈출 때까지, 최종 도착은 남은 전송을 처리할 때까지 셉니다. 첫 도착은 장애 적용 확인 뒤 보낸 패킷이 처음 도착하기까지의 시간입니다. 같은 조건에서도 OS와 TCP 타이밍에 따라 결과가 달라집니다.</p>`;
+        <p class="note">초당 도착 수는 전송 중인 시간만 계산합니다. 최종 도착 수에는 전송 중단 후 도착한 패킷도 포함합니다. 같은 조건에서도 실행마다 결과가 달라질 수 있습니다.</p>`;
     } catch (e) {
-      if (selected && e.message === 'Unknown flow') return compare(params, index, '', full);
-      show('실행 기록'); error(e);
+      if (ticket === version) { comparison.innerHTML = '<button id="list">기록 다시 선택</button>'; error(e); }
     }
   }
-  $('closeReview').onclick = () => dialog.close();
   $('traceFile').onchange = async (e) => {
     const files = [...e.target.files].sort((a,b) => a.name.localeCompare(b.name));
     e.target.value = '';
@@ -218,10 +249,11 @@ export function review(api, open, copy, scope, focusFlow) {
     } catch (err) { error(err); }
   };
   content.onchange = ({ target }) => {
+    $('confirmation').hidden = true;
+    $('confirmation').hidden = true;
     if (['anchor','compareFlow','full'].includes(target.id)) {
       const flow = $('compareFlow')?.value || '';
-      if (target.id === 'compareFlow') focusFlow(flow);
-      return compare(query, +($('anchor')?.value || 0), flow, $('full')?.checked);
+      return compare(query, +($('anchor')?.value || 0), target.id === 'anchor' ? undefined : flow, $('full')?.checked);
     }
     if (!target.closest('.record')) return;
     if (target.checked) chosen.add(target.value);
@@ -230,26 +262,31 @@ export function review(api, open, copy, scope, focusFlow) {
   };
   content.onclick = async ({ target }) => {
     const d = target.dataset;
+    if (target.id === 'cancelDelete') { $('confirmation').hidden = true; return; }
     if (d.delete || target.id === 'removeRecords' || target.id === 'saveRetention') {
-      try {
-        if (target.id === 'saveRetention') {
-          const on = $('retain').checked;
-          const days = on && +$('days').value || null, mib = on && +$('mib').value || null;
-          if (on && !days && !mib) throw Error('기간이나 용량을 입력하세요.');
-          if (on && !confirm('기준을 넘는 종료 기록이 지금부터 삭제됩니다. 계속할까요?')) return;
-          await api('retention', { days, mib });
-        } else {
-          const keys = d.delete ? [d.delete] : [...chosen];
-          if (!confirm(`종료 기록 ${keys.length}개를 삭제할까요? 되돌릴 수 없습니다.`)) return;
-          await api('delete', { keys });
-        }
-        chosen.clear();
-        await list();
-      } catch (e) { error(e); }
+      const saving = target.id === 'saveRetention';
+      const on = $('retain').checked;
+      const days = on && +$('days').value || null, mib = on && +$('mib').value || null;
+      const keys = d.delete ? [d.delete] : [...chosen];
+      if (saving && on && !days && !mib) return error(Error('기간이나 용량을 입력하세요.'));
+      const apply = async () => {
+        $('confirmation').hidden = true;
+        try {
+          await api(saving ? 'retention' : 'delete', saving ? { days, mib } : { keys });
+          chosen.clear();
+          resultTitle = null;
+          if (!listing.hidden && !$('review').hidden) await list();
+        } catch (e) { error(e); }
+      };
+      if (saving && !on) return apply();
+      $('confirmation').hidden = false;
+      $('confirmation').firstChild.textContent = saving ? '기준을 넘긴 기록을 지금부터 삭제할까요?' : `기록 ${keys.length}개를 삭제할까요? 되돌릴 수 없습니다.`;
+      $('acceptDelete').onclick = apply;
+      $('cancelDelete').focus();
     } else if (d.open || d.copy) {
-      dialog.close();
+      back();
       if (d.copy) copy(d.copy);
-      else open(d.open, d.at == null ? null : +d.at, +d.trace || null, $('compareFlow')?.value);
+      else open(d.open, d.at == null ? null : +d.at, +d.trace || null, target.closest('#comparison') ? $('compareFlow')?.value : '');
     } else if (d.export) {
       try {
         const part = +(d.part || 0);
@@ -271,5 +308,5 @@ export function review(api, open, copy, scope, focusFlow) {
     else if (target.id === 'next') list(offset + 50);
     else if (target.id === 'prev') list(offset - 50);
   };
-  return { list, modes: (id) => compare(`batch=${id}`) };
+  return { list, back, setup: () => show('results'), modes: (id) => compare(`batch=${id}`) };
 }
