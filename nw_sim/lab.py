@@ -163,7 +163,7 @@ class Run:
                 if lines and not self.frames:
                     self.flush_timer = asyncio.get_running_loop().call_later(.001, self.flush_frames)
                 self.frames.extend((name, line) for line in lines)
-                if len(self.frames) >= 64:
+                if len(self.frames) >= 16:
                     self.flush_frames()
                 if len(data) == 65536:
                     await asyncio.sleep(0)
@@ -507,12 +507,15 @@ class Run:
                 if finished:
                     break
                 # Absolute monotonic deadlines, with an independent process-health watchdog.
-                timeout = self.start + min([now + 40, *deadlines]) / 1000 - time.monotonic()
-                if timeout > 0:
+                # A wait_for timeout adds cancellation and join turns behind pending reads.
+                # Wake the scheduler directly on the absolute slot deadline instead.
+                deadline = self.start + min([now + 40, *deadlines]) / 1000
+                if deadline > time.monotonic():
+                    timer = asyncio.get_running_loop().call_at(deadline, self.wake.set)
                     try:
-                        await asyncio.wait_for(self.wake.wait(), timeout)
-                    except asyncio.TimeoutError:
-                        pass
+                        await self.wake.wait()
+                    finally:
+                        timer.cancel()
             if not self.stop.is_set() and self.active != active:
                 await self.apply(active)
             await self.drain()

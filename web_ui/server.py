@@ -5,13 +5,16 @@ import json
 import mimetypes
 import signal
 import sqlite3
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from contextlib import closing
 from urllib.parse import parse_qs, urlsplit
 
 from nw_sim.compare import compare, conditions
-from nw_sim.history import DEFAULT_DB, unpack
+from nw_sim.history import DEFAULT_DB, History, unpack
 from nw_sim.lab import LOCAL, Lab
 from nw_sim.scenario import PRESETS, MODES, examples, load, require, validate
 from nw_sim.faults import FAULTS
@@ -22,7 +25,19 @@ from nw_sim.reliability import SCHEMES, MAX_RETRIES
 STATIC = Path(__file__).parent / 'static'
 
 
+def render_view(database, query, live, result):
+    # Read a consistent snapshot and encode it without contending for the scheduler's GIL.
+    reader = History(database, reader=True)
+    try:
+        data = API.read(reader, '/api/view', query, live, result)
+    finally:
+        reader.db.close()
+    return json.dumps(data, separators=(',', ':')).encode()
+
+
 class API:
+    renderer = None
+
     def __init__(self, path=DEFAULT_DB):
         self.lab = Lab(path)
         self.presets = {name: load(PRESETS / f'{name}.json')
@@ -107,6 +122,9 @@ class API:
                 live['size'] = current.events.measure()
             if history.path == ':memory:':
                 return self.read(history, path, query, live, result)
+            if self.renderer and busy and path == '/api/view':
+                return await asyncio.get_running_loop().run_in_executor(
+                    self.renderer, render_view, history.path, query, live, result)
             return await asyncio.to_thread(history.read, self.read, path, query, live, result)
         snapshots = []
         for r in lab.runs:
@@ -203,7 +221,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             req = self.server.api.request(url.path, parse_qs(url.query), body)
             result = asyncio.run_coroutine_threadsafe(req, self.server.loop).result(timeout=120)
-            self.reply(200, json.dumps(result, separators=(',', ':')).encode())
+            self.reply(200, result if isinstance(result, bytes) else json.dumps(result, separators=(',', ':')).encode())
         except sqlite3.Error:
             self.reply(500, json.dumps({'error': '기록 저장소를 확인하세요.'}).encode())
         except (ValueError, RecursionError) as exc:
@@ -214,9 +232,22 @@ class Handler(BaseHTTPRequestHandler):
     do_GET = do_POST = handle_request
 
 
+def checkpointer(path, done):
+    # Keep WAL fsyncs out of the controller thread. PASSIVE never waits for readers.
+    with closing(sqlite3.connect(path)) as db:
+        while not done.wait(.5):
+            db.execute('PRAGMA wal_checkpoint(PASSIVE)').fetchone()
+
+
 async def serve(port, path=DEFAULT_DB):
-    with ThreadingHTTPServer((LOCAL, port), Handler) as server:
+    with (ThreadingHTTPServer((LOCAL, port), Handler) as server,
+          ProcessPoolExecutor(1, mp_context=multiprocessing.get_context('spawn')) as renderer):
         server.api = API(path)
+        server.api.renderer = renderer
+        server.api.lab.history.db.execute('PRAGMA wal_autocheckpoint=0')
+        done = threading.Event()
+        maintenance = threading.Thread(target=checkpointer, args=(path, done))
+        maintenance.start()
         server.loop = asyncio.get_running_loop()
         stop = asyncio.Event()
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -229,7 +260,10 @@ async def serve(port, path=DEFAULT_DB):
         finally:
             server.shutdown()
             thread.join()
+            done.set()
+            maintenance.join()
             await server.api.lab.close()
+            server.api.lab.history.db.close()
 
 
 if __name__ == '__main__':
