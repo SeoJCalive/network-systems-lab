@@ -24,16 +24,18 @@ function row(e, trace) {
   if (e.kind === 'drained' && e.remaining.length) text = `대기 시간 초과 · 미완료 ${e.remaining.length}건`;
   if (e.kind === 'deliver') text = `도착 · ${e.ms} ms`;
   if (e.kind === 'retry') text = `재시도 ${e.attempt}`;
+  if (e.kind === 'flight') text = e.service || e.wait ? `${e.frame} 대기 ${e.wait} ms · 처리 ${+e.service.toFixed(2)} ms` : `${e.frame} · ${e.ms} ms`;
+  if (e.kind === 'served') text = `${e.frame} · 처리 완료`;
   if (e.kind === 'route') text = `경로 · ${pathText(e.path)}`;
   if (e.kind === 'drop') text = `${e.frame || ''} ${reasons[e.reason]}`;
   return `<div class="event"><button data-time="${e.t}" title="수신 ${seconds(e.t)}초로 이동">${seconds(e.occurred ?? e.t)}초</button>
-    ${trace ? '' : `<span>${e.id ? packetButton(e.id) : ''}</span>`}<span>${where}</span><span>${text}</span></div>`;
+    ${trace ? '' : `<span>${e.id ? packetButton(e.id, e.flow) : e.flow || e.flows?.join(' ') || ''}</span>`}<span>${where}</span><span>${text}</span></div>`;
 }
 
 export function eventList(view, trace, limit) {
   const events = trace ? trace.hops : view.log;
   const list = $('eventList');
-  const title = trace ? `#${trace.id} 추적` : '이벤트';
+  const title = trace ? `${trace.flow || ''} #${trace.id} 추적` : `${view.flow || ''} 이벤트`;
   const changed = $('eventTitle').textContent !== title;
   if (!changed && !trace && list.scrollTop && list.dataset.limit === String(limit) &&
       view.summary.status === 'running' && list.dataset.key === view.summary.key) return;

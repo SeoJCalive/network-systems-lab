@@ -1,0 +1,20 @@
+{
+  "name": "병목 나눠 쓰기",
+  "description": "F1 · F2 각 10건/초 → A–B 12프레임/초",
+  "scenario": {
+    "version": 1, "seed": 42, "duration": null, "timeout": 900, "routing": "dv",
+    "flows": [
+      {"id":"F1", "source":"S", "destination":"T1", "pattern":{"type":"repeat", "at":0, "interval":100}},
+      {"id":"F2", "source":"S", "destination":"T2", "pattern":{"type":"repeat", "at":50, "interval":100}}
+    ],
+    "nodes": [
+      {"id":"S", "x":70, "y":185}, {"id":"A", "x":325, "y":185}, {"id":"B", "x":590, "y":185},
+      {"id":"T1", "x":890, "y":62}, {"id":"T2", "x":890, "y":308}
+    ],
+    "links": [
+      {"a":"S", "b":"A", "ms":10}, {"a":"A", "b":"B", "ms":10, "capacity":12, "slots":4},
+      {"a":"B", "b":"T1", "ms":10}, {"a":"B", "b":"T2", "ms":10}
+    ],
+    "faults": []
+  }
+}

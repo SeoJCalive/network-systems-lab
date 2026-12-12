@@ -47,7 +47,24 @@ main {
 #hint { padding: 12px 22px 18px; font-size: 14px; }
 .canvas { overflow: auto; flex: 1; display: flex; min-height: clamp(355px, 100vh - 368px, 650px); }
 #graph { position: relative; flex: 1; margin: 20px 28px 44px; user-select: none; }
-.large #graph { min-width: 760px; }
+.canvas { overflow: hidden; }
+#graph { touch-action: none; cursor: move; }
+#graph.dense .node .pick { border-radius: 50%; min-width: 14px; min-height: 14px; padding: 0; border: 2px solid; }
+.dense .node small, .dense .link .pick:not([aria-pressed=true]):not(:focus) { display: none; }
+.dense .node strong { position: absolute; top: 100%; left: 50%; transform: translateX(-50%); font-size: 0; background: white; }
+.dense .node strong::after { content: attr(data-short); font-size: 13px; white-space: nowrap; }
+.dense .node.crowded strong { visibility: hidden; }
+.dense .node:is(:hover,:focus-within,:has([aria-pressed=true])) strong { visibility: visible; font-size: 15px; white-space: nowrap; }
+.dense .node:is(:hover,:focus-within,:has([aria-pressed=true])) strong::after { display: none; }
+.dense .item:has([aria-pressed=true]) { z-index: 2; }
+.dense .item .fault { inset: auto auto 100% 50%; transform: translateX(-50%); padding: 0 4px; border: 1px solid; font-weight: bold; }
+.dense .fault > * { display: none; }
+.dense .fault::after { content: '!'; }
+.tools button { padding-inline: 8px; }
+@media (max-width: 630px) {
+  #graph:not(.dense) .link .pick:not([aria-pressed=true]):not(:focus) small { display:none; }
+  .canvas:has(.node:nth-child(6)) #graph:not(.dense) .link .pick:not([aria-pressed=true]):not(:focus) { display:none; }
+}
 #graph[data-tool=add] { cursor: crosshair; }
 #graph svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 line { stroke: black; vector-effect: non-scaling-stroke; }
@@ -132,6 +149,15 @@ th, td { text-align: left; padding: 4px 4px 4px 0; border-bottom: 1px solid #bbb
 th:last-child, td:last-child { text-align: right; padding-right: 0; }
 .slots { display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid; max-width: 268px; }
 .slots span { min-width: 0; text-align: center; line-height: 24px; }
+.slots { max-width: 100%; max-height: 105px; overflow-y: auto; }
+.slots button, .event .packet-id { white-space: normal; overflow-wrap: anywhere; }
+#shares { flex-basis: 100%; flex-wrap: wrap; font-size: 14px; gap: 6px; }
+#shares button { min-height: 30px; padding: 2px 7px; }
+#shares:empty { display: none; }
+#route { white-space: pre-line; }
+#settings .row { flex-wrap: wrap; gap: 6px; }
+.tools { flex-wrap: wrap; }
+#flow { max-width: 196px; }
 .slots span + span { border-left: 1px solid; }
 .ids { display: flex; gap: 4px 9px; flex-wrap: wrap; max-height: 74px; overflow: auto; align-items: baseline; }
 .ids > span { white-space: nowrap; }
@@ -144,7 +170,7 @@ th:last-child, td:last-child { text-align: right; padding-right: 0; }
 #untrace { min-height: 30px; padding: 3px 8px; }
 .events { border-left: 1px solid; }
 #eventList { height: 230px; overflow: auto; margin-top: 6px; font-size: 14px; }
-.event { display: grid; grid-template-columns: 76px 55px minmax(72px, 1fr) 1.5fr; align-items: baseline; border-top: 1px solid #bbb; padding: 2px 0; gap: 6px; overflow-wrap: anywhere; }
+.event { display: grid; grid-template-columns: 76px 84px minmax(72px, 1fr) 1.5fr; align-items: baseline; border-top: 1px solid #bbb; padding: 2px 0; gap: 6px; overflow-wrap: anywhere; }
 .tracing .event { grid-template-columns: 76px minmax(72px, 1fr) 1.5fr; }
 .tracing .event, .tracing .event button { min-height: 0; padding-block: 2px; }
 .tracing .event button { padding-block: 0; }
@@ -250,7 +276,7 @@ th:last-child, td:last-child { text-align: right; padding-right: 0; }
   .observing .sender #interval { width: 72px; }
   #plot { margin-left: 66px; font-size: 11px; }
   #latency b { right: calc(100% + 10px); }
-  .event { grid-template-columns: 62px 42px minmax(60px, 1fr) 1.35fr; gap: 3px; }
+  .event { grid-template-columns: 62px 70px minmax(60px, 1fr) 1.35fr; gap: 3px; }
   #apply input[type=number] { width: 77px; }
   #inspect { font-size: 13px; }
   #history .row { gap: 6px; }
@@ -297,6 +323,9 @@ dialog h3 { font-size: 16px; margin: 16px 0 4px; }
 .group { padding: 12px 0; border-block: 1px solid; }
 #content table { width: 100%; table-layout: fixed; border-collapse: collapse; overflow-wrap: anywhere; font-size: 14px; }
 #content tr:first-child { border-top: 1px solid; }
+.flowTable { overflow-x: auto; }
+#content .flowTable table { min-width: 824px; table-layout: auto; }
+#content .flowTable th { width: 15%; }
 #content td, #content th { padding: 4px 8px; }
 #content th { font-weight: normal; width: 21%; }
 #content td { text-align: center; border-left: 1px solid #bbb; }

@@ -33,7 +33,10 @@
           <button id="add" aria-pressed="false">+ 노드</button>
           <button id="connect" aria-pressed="false">연결</button>
           <button id="undo">되돌리기</button>
+          <button id="layout">자동 배치</button>
+          <button id="out" aria-label="축소">−</button><button id="in" aria-label="확대">+</button><button id="mapFit">전체 맞춤</button>
           <button id="partition" hidden>망 분할</button>
+          <label>흐름 <select id="flow"></select></label>
           <strong id="highlight"></strong>
           <span id="counts"></span>
         </div>
@@ -49,11 +52,17 @@
       <aside>
         <section id="settings">
           <h2>망 설정</h2>
+          <div class="row"><select id="editFlow" aria-label="흐름 설정"></select><button id="addFlow">+ 흐름</button><button id="removeFlow">삭제</button></div>
           <div class="ends">
             <label>출발<select id="source"></select></label>
             <span>→</span>
             <label>도착<select id="sink"></select></label>
           </div>
+          <label>전송 <select id="pattern"><option value="manual">수동</option><option value="single">한 건</option><option value="batch">묶음</option><option value="repeat">반복</option></select></label>
+          <label id="startField">시작 <span><input id="flowStart" type="number" min="0" step="0.001" required> 초</span></label>
+          <label id="stopField">중단 <span><input id="flowEnd" type="number" min="0.001" step="0.001" placeholder="수동 중지"> 초</span></label>
+          <label id="periodField">간격 <span><input id="period" type="number" min="100" max="10000" required> ms</span></label>
+          <label id="countField">묶음 <span><input id="flowCount" type="number" min="1" max="20" required> 건</span></label>
           <label>라우팅
             <select id="mode"></select>
           </label>
@@ -68,8 +77,11 @@
           <div class="row"><h2 id="target"></h2><button id="back">망 설정</button></div>
           <div id="edit">
             <label id="nameField">이름 <input id="name" maxlength="10" autocomplete="off" /></label>
+            <label id="pinField">위치 고정<input type="checkbox" id="pin"></label>
             <label id="delayField">지연 <span><input id="delay" type="number" min="1" max="1000" required /> ms</span></label>
-            <label id="plane">장애 적용<select id="control"><option value="data">데이터·ACK만</option><option value="all">이웃 제어 메시지도 포함</option></select></label>
+            <label id="capacityField">용량 <span><input id="capacity" type="number" min="1" max="1000" placeholder="무제한"> 프레임/초</span></label>
+            <label id="slotsField">송신 큐 <span><input id="slots" type="number" min="1" max="64" required> 칸</span></label>
+            <label id="plane">용량 · 장애<select id="control"><option value="data">데이터·ACK만</option><option value="all">이웃 제어 메시지도 포함</option></select></label>
             <button id="remove"></button>
           </div>
           <div id="inspect" hidden>
@@ -100,6 +112,7 @@
         </section>
       </aside>
       <section class="traffic" aria-label="패킷 전송">
+        <div id="shares" class="row"></div>
         <div class="row sender">
           <h2>전송</h2>
           <strong id="pair"></strong>

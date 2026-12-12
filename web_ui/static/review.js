@@ -48,16 +48,16 @@ function table(rows) {
 
 function differences(runs) {
   const conditions = runs.map(({ scenario: s, manual, manualSends, intervals, timing }) => ({
-    '전송 구간': `${s.source} → ${s.sink}`,
+    '흐름 일정': s.flows?.map(({id,source,destination,pattern:p}) => `${id} ${source} → ${destination} · ${p.type === 'manual' ? '수동' : `${seconds(p.at)}초 ${p.interval ? p.interval+' ms마다' : (p.count || 1)+'건'}${p.until ? ' · '+seconds(p.until)+'초 중단' : ''}`}`).join(', ') || `${s.source} → ${s.sink}`,
     '노드': s.nodes.map((n) => n.id).sort().join(', '),
-    '링크': s.links.map((l) => `${l.a}–${l.b} ${l.ms} ms${l.control ? ' (제어 포함)' : ''}`).sort().join(', '),
+    '링크': s.links.map((l) => `${l.a}–${l.b} ${l.ms} ms · ${l.capacity ? l.capacity+'프레임/초' : '무제한'} · ${l.slots || 4}칸${l.control ? ' (제어 포함)' : ''}`).sort().join(', '),
     '시드': s.seed, 'ACK 대기': ms(s.timeout), '재시작': s.remember === false ? '기억 초기화' : '처리 ID 유지',
     '종료': s.duration ? `${seconds(s.duration)}초` : '수동 중지',
-    '전송': s.sends ? s.sends.map((x) => `${seconds(x.at)}초 × ${x.count}`).join(', ') || '없음'
-      : s.duration ? `${s.interval} ms마다` : '수동',
+    '전송': s.sends ? s.sends.map((x) => `${x.flow || 'F1'} ${seconds(x.at)}초 × ${x.count}`).join(', ') || '없음'
+      : s.flows ? '흐름 일정' : s.duration ? `${s.interval} ms마다` : '수동',
     '장애 예약': s.faults.map((f) => `${fault(f)} · ${seconds(f.at)}초부터 ${seconds(f.duration)}초`).join(', ') || '없음',
-    '수동 발송': !timing ? '기록 없음' : manualSends.map((x) => `${seconds(x.at)}초 × ${x.count}건`).join(', ') || '없음',
-    '반복 조작': intervals.map((x) => `${seconds(x.at)}초 ${x.interval ? x.interval+' ms마다' : '중단'}`).join(', ') || '없음',
+    '수동 발송': !timing ? '기록 없음' : manualSends.map((x) => `${x.flow} ${seconds(x.at)}초 × ${x.count}건`).join(', ') || '없음',
+    '반복 조작': intervals.map((x) => `${x.flow} ${seconds(x.at)}초 ${x.interval ? x.interval+' ms마다' : '중단'}`).join(', ') || '없음',
     '즉시 적용': manual.map((f) => `${fault(f)} · ${seconds(f.at)}초${f.end == null ? '' : '–'+seconds(f.end)+'초'}`).join(', ') || '없음',
   }));
   return Object.keys(conditions[0]).filter((k) => conditions[0][k] !== conditions[1][k]).map((k) =>
@@ -65,8 +65,8 @@ function differences(runs) {
 }
 
 function pair(runs, aligned) {
-  const low = Math.min(...runs.map((r) => -r.zero));
-  const high = Math.max(1, ...runs.map((r) => r.elapsed - r.zero));
+  const low = Math.min(...runs.map(r => r.domain[0]));
+  const high = Math.max(1, ...runs.map(r => r.domain[1]));
   let top = 100;
   for (const r of runs) for (const p of r.series) top = Math.max(top, p.ms);
   const x = (t) => (t - low) * 100 / (high - low);
@@ -81,16 +81,16 @@ function pair(runs, aligned) {
   const row = (name, fn) => [name, ...runs.map(fn)];
   const changes = differences(runs);
   const different = runs[0].send !== runs[1].send || runs[0].rates.send !== runs[1].rates.send;
-  return `${table([row('발송과 도착 · 건', (r) => `<button data-open="${r.key}">${r.scenario.source} → ${r.scenario.sink} · ${modes[r.mode]} 열기</button><div class="load">${load(r)}</div>`),
+  return `<h3>달라진 조건</h3>${changes.length ? table(changes) : runs[0].mode === runs[1].mode ? '시작 조건이 같습니다.' : '라우팅만 다릅니다.'}
+    ${table([row('발송과 도착 · 건', (r) => `<button data-open="${r.key}">${modes[r.mode]} 열기</button><div class="load">${load(r)}</div>`),
     row('발송 간격', interval), row('누락', missing),
     row('전달률', (r) => `<b>${rate(r)}</b>${different ? ' · 발송량 다름' : ''}`)])}
-    <h3>달라진 조건</h3>${changes.length ? table(changes) : runs[0].mode === runs[1].mode ? '시작 조건이 같습니다.' : '라우팅만 다릅니다.'}
     <h3>도착 지연 · ${aligned ? '장애 적용 확인이 0초' : '공통 장애 없음 · 실행 시작이 0초'}</h3>
     ${table([row('지연 (ms)', plot), ...(aligned ? [row('적용 시각', (r) => `${seconds(r.zero)}초`),
       row('이웃 단절 감지', (r) => change(r,'detection')), row('출발지 경로 변경', (r) => change(r,'route')),
       row('장애 후 전송 → 첫 도착', (r) => recovery(r) + (r.arrival ? ` · <button data-open="${r.key}" data-trace="${r.arrival}">#${r.arrival}</button>` : '')),
       row('해제 후 경로 변경', (r) => r.restored ? change(r.restored,'route') : '측정 불가')] : []),
-      row('출발지 경로', (r) => `<div class="changes">${r.changes.map((e) => `<button data-open="${r.key}" data-at="${e.received}">${seconds(e.t)}초　${pathText(e.path)}</button>`).join('') || '경로 없음'}</div>`),
+      row('출발지 경로' + (aligned ? ' · 적용 기준' : ''), (r) => `<div class="changes">${r.changes.map((e) => `<button data-open="${r.key}" data-at="${e.received}">${e.t>0?'+':''}${seconds(e.t)}초　${e.flow} · ${pathText(e.path)}</button>`).join('') || '경로 없음'}</div>`),
     ])}
     <h3>전체 결과</h3>${table([row('고유 도착 / 전송', (r) => `<b>${r.deliver} / ${r.send}</b>`),
       ...Object.entries(catalog.metrics).filter(([key]) => !['planned','dispatch','skipped','send','deliver','latency','retry','redelivery','drop','overflow','routeChanges','unfinished','recovery'].includes(key))
@@ -99,7 +99,7 @@ function pair(runs, aligned) {
       row('버림 · 큐 초과', (r) => `${r.drop} · ${r.overflow}`), row('경로 변경 · 미완료', (r) => `${r.routeChanges} · ${r.legacy ? '기록 없음' : r.unfinished}`)])}`;
 }
 
-function trials({ runs, spread, faults }) {
+function trials({ runs, spread, faults, flowSpread, flow }) {
   const first = runs[0].scenario;
   const names = Object.keys(spread);
   const rows = Object.entries(catalog.metrics).map(([key, { label, unit }]) => [`${label} (${unit})`, ...names.map((mode) => {
@@ -107,16 +107,25 @@ function trials({ runs, spread, faults }) {
     return !m ? '측정 불가' : `<b>${+m.median.toFixed(2)}</b>　${m.low}–${m.high}${m.n < runs.length / names.length ? ` (${m.n}회)` : ''}`;
   })]);
   const different = new Set(runs.map(r => r.send)).size > 1;
-  return `<div class="trialLoads">${runs.map((r,i) => `<div><b>${Math.floor(i/names.length)+1}회 · ${modes[r.mode]}</b>
+  const flowRows = Object.entries(flowSpread).filter(([id]) => !flow || flow === id).flatMap(([id, groups]) => {
+    const f = first.flows.find(x => x.id === id);
+    const value = m => m ? `${+m.median.toFixed(2)}${m.n > 1 ? ` (${m.low}–${m.high})` : ''}` : '—';
+    return names.map(mode => {
+      const group = groups[mode];
+      return [`${id} · ${f.source} → ${f.destination}`, modes[mode], ...['send','deliver','deliveryRate','throughput','latency','retry','overflow','routeChanges',faults.length?'recovery':'firstArrival'].map(k => value(group[k]))];
+    });
+  });
+  const summary = flowRows.length ? `<h3>흐름별 결과 · 중앙값과 범위</h3><div class="flowTable">${table([['흐름','방식','송신','도착','도착률 %','건/초','지연 ms','재전송','큐 초과','경로 변경',faults.length?'장애 후 ms':'첫 도착 ms'],...flowRows])}</div>` : '';
+  return `${summary}<div class="trialLoads">${runs.map((r,i) => `<div><b>${Math.floor(i/names.length)+1}회 · ${modes[r.mode]}</b>
     <div class="load">${load(r)}</div><span>${rate(r)}${different ? ' · 발송량 다름' : ''}<br>${interval(r)}<br>${missing(r)}</span></div>`).join('')}</div>
-    <p>${first.source} → ${first.sink} · 노드 ${first.nodes.length} · 링크 ${first.links.length} · 시드 ${first.seed} · ${seconds(first.duration)}초씩 · ${first.sends ? '예약 전송' : `${first.interval} ms마다 전송`}</p>
-    <h3>전체 결과 · 중앙값과 범위</h3>${table([['방식', ...names.map((n) => modes[n])], ...rows])}
+    <p>노드 ${first.nodes.length} · 링크 ${first.links.length} · 시드 ${first.seed} · ${seconds(first.duration)}초씩 · ${first.flows ? '흐름 일정' : first.sends ? '예약 전송' : `${first.interval} ms마다 전송`}</p>
+    <h3>${flow || '전체'} 결과 · 중앙값과 범위</h3>${table([['방식', ...names.map((n) => modes[n])], ...rows])}
     <h3>회차별 기록</h3><div class="trials">${runs.map((r, i) => `<div><button data-open="${r.key}">${Math.floor(i / 3) + 1}회 · ${modes[r.mode]}</button>
       <span>도착 ${r.deliver} / ${r.send}　${ms(r.latency, '—')}</span><span>재전송 ${r.retry} · 버림 ${r.drop}</span>
       <span>첫 도착 ${faults.length ? recovery(r) : '측정 불가'}</span></div>`).join('')}</div>`;
 }
 
-export function review(api, open, copy) {
+export function review(api, open, copy, scope, focusFlow) {
   const dialog = $('review'), content = $('content');
   const chosen = new Set();
   let query, offset;
@@ -155,17 +164,23 @@ export function review(api, open, copy) {
     $('compare').disabled = chosen.size !== 2;
 
   }
-  async function compare(params, index = 0) {
+  async function compare(params, index = 0, selected = scope(), full = false) {
     query = params;
     try {
-      const data = await api(`compare?${params}&anchor=${index}`);
+      const data = await api(`compare?${params}&anchor=${index}&flow=${selected}&full=${+full}`);
       const batch = params.startsWith('batch=');
       show(batch ? '세 방식 비교' : '실행 비교');
-      content.innerHTML = `<div class="row actions"><button id="list">실행 기록</button>${data.faults.length ?
+      const ids = Object.keys(data.flowSpread);
+      const filter = ids.length ? `<label>흐름 <select id="compareFlow"><option value="">전체</option>${ids.map(id => `<option ${selected===id?'selected':''}>${id}</option>`).join('')}</select></label>` : '';
+      content.innerHTML = `<div class="row actions"><button id="list">실행 기록</button>${filter}
+        ${!batch && data.faults.length ? `<label><input type="checkbox" id="full" ${full?'checked':''}>전체 보기</label>` : ''}${data.faults.length ?
         `<label>기준 장애　<select id="anchor">${data.faults.map((f, i) => `<option value="${i}" ${i === index ? 'selected' : ''}>${i + 1}. ${fault(f)}</option>`).join('')}</select></label>` : '공통 장애 없음'}</div>
         ${batch ? trials(data) : pair(data.runs, data.faults.length)}
         <p class="note">첫 도착은 장애 적용 확인 뒤 보낸 패킷이 처음 도착하기까지의 시간입니다. 같은 조건에서도 OS와 TCP 타이밍에 따라 결과가 달라집니다.</p>`;
-    } catch (e) { show('실행 기록'); error(e); }
+    } catch (e) {
+      if (selected && e.message === 'Unknown flow') return compare(params, index, '', full);
+      show('실행 기록'); error(e);
+    }
   }
   $('closeReview').onclick = () => dialog.close();
   $('traceFile').onchange = async (e) => {
@@ -182,7 +197,11 @@ export function review(api, open, copy) {
     } catch (err) { error(err); }
   };
   content.onchange = ({ target }) => {
-    if (target.id === 'anchor') return compare(query, +target.value);
+    if (['anchor','compareFlow','full'].includes(target.id)) {
+      const flow = $('compareFlow')?.value || '';
+      if (target.id === 'compareFlow') focusFlow(flow);
+      return compare(query, +($('anchor')?.value || 0), flow, $('full')?.checked);
+    }
     if (!target.closest('.record')) return;
     if (target.checked) chosen.add(target.value);
     else chosen.delete(target.value);

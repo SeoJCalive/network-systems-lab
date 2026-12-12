@@ -13,7 +13,7 @@ export function configure(data) {
 
 export const seconds = (t) => (t / 1000).toFixed(3);
 export const pathText = (path) => path.join(' → ') || '경로 없음';
-export const packetButton = (id) => `<button class="packet-id" data-packet="${id}">#${id}</button>`;
+export const packetButton = (id, flow = '') => `<button class="packet-id" data-flow="${flow}" data-packet="${id}">${flow ? flow+' ' : ''}#${id}</button>`;
 export const targetText = (target) => Array.isArray(target) ? target.join(', ') : target.replace(':', ' – ');
 
 export function faultText(f) {

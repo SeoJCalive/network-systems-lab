@@ -13,11 +13,11 @@ function routing(mode, target, route, rows) {
     <div>${label} · ${reason}</div>${table(columns, rows)}`;
 }
 
-function queue(node, peer) {
+function queue(node, peer, capacity) {
   const slots = node.queues.get(peer) || [];
-  return `<div class="slots">${Array.from({ length: 4 }, (_, i) => {
+  return `${slots.length} / ${capacity}칸<div class="slots">${Array.from({ length: capacity }, (_, i) => {
     const item = slots[i];
-    return `<span>${!item ? '–' : !item.id ? item.frame : (item.frame === 'ACK' ? 'ACK ' : '') + packetButton(item.id)}</span>`;
+    return `<span>${!item ? '–' : !item.id ? item.frame : (item.frame === 'ACK' ? 'ACK ' : '') + packetButton(item.id, item.flow || 'F1')}</span>`;
   }).join('')}</div>`;
 }
 
@@ -41,13 +41,18 @@ export function nodeDetails(frame, id) {
     if (paused) row.push(n.signals?.[p] == null ? '기록 없음' : `${seconds(n.signals[p])}초`);
     return row;
   }));
-  const queues = table(['이웃', '송신 큐 · 4칸', '초과'], peers.map((p) => [p, queue(n, p), n.overflow.get(p) || 0]));
-  const waiting = [...n.pending.values()].map((e) =>
-    `<span>${packetButton(e.id)} ${e.peers.join(' / ') || '경로 없음'}${e.attempt ? ` · 재시도 ${e.attempt}` : ''}</span>`);
+  const queues = table(['이웃', '송신 큐', '초과'], peers.map(p => {
+    const l = frame.scenario.links.find(({a,b}) => a === p && b === id || b === p && a === id);
+    return [p, queue(n, p, l.slots || 4), n.overflow.get(p) || 0];
+  }));
+  const waiting = [...n.pending.values()].filter(e => !frame.flow || frame.flow === e.flow).map(e =>
+    `<span>${packetButton(e.id, e.flow)} ${e.peers.join(' / ') || '경로 없음'}${e.attempt ? ` · 재시도 ${e.attempt}` : ''}</span>`);
+  const routes = Object.entries(n.tables).filter(([fid]) => !frame.flow || frame.flow === fid).map(([fid,t]) =>
+    routing(frame.summary.mode, `${fid} · ${frame.byFlow[fid].destination}`, t, t.rows));
   return `<div>${info}</div>${last}${peers.length ? sockets : '이웃 없음'}
-    ${routing(frame.summary.mode, frame.scenario.sink, n.table, n.rows)}${peers.length ? queues : ''}
+    ${routes.join('')}${peers.length ? queues : ''}
     <div class="ids"><b>ACK 대기 ${waiting.length}</b>${waiting.join('')}</div>
-    <div class="ids"><b>처리한 ID ${n.processed}</b>${n.seen.slice().reverse().map(packetButton).join('')}
+    <div class="ids"><b>처리한 ID ${n.processed}</b>${n.seen.slice().reverse().map(i => packetButton(i, n.seenFlows[i])).join('')}
     ${n.processed > 40 ? '최근 40건' : ''}</div>`;
 }
 
@@ -60,9 +65,23 @@ export function linkDetails(frame, id, link, faults) {
     const sock = frame.nodes.get(n).sockets.get(p);
     return [n, !sock ? '미연결' : sock.local ? `${sock.local} → ${sock.remote}` : '포트 기록 없음'];
   });
+  const directions = [a,b].map(name => {
+    const peer = name === a ? b : a, node = frame.nodes.get(name);
+    const slots = node.queues.get(peer) || [];
+    const waiting = [...node.pending.values()].filter(e => e.peer === peer);
+    return `<div><b>${name} → ${peer}</b>　${queue(node, peer, link.slots || 4)}
+      ${table(['흐름', '점유', 'ACK 대기', '큐 초과'], Object.keys(frame.byFlow).map(fid => {
+        const pending = waiting.filter(e => e.flow === fid);
+        return [fid, slots.filter(x => x.flow === fid || !x.flow && x.id && fid === 'F1').length,
+          `<div class="ids">${pending.length} ${pending.slice(0,3).map(e => packetButton(e.id,fid)).join(' ')}</div>`,
+          stats[name].overflow?.[fid] || 0];
+      }))}</div>`;
+  });
   return `<h3>TCP ${frame.connections.has(id) ? '연결됨' : '미연결'}<span>지연 ${ms + extra} ms</span></h3>
     ${extra ? `<div>기본 ${ms} ms · ${kinds.latency} ${extra} ms</div>` : ''}
     ${table(['노드', '내 포트 → 상대 포트'], rows)}
+    <h3>공유 큐<span>${link.capacity ? `${link.capacity}프레임/초` : '무제한'}</span></h3>
+    ${directions.join('')}
     <h3>트래픽<span>송신 기준</span></h3>
     <div>장애 적용 · ${link.control ? '이웃 제어 메시지도 포함' : '데이터·ACK만'}</div>
     ${table(['방향', 'DATA', 'ACK', '제어 큐 통과', '버림'], [a, b].map((n) => [

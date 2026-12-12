@@ -3,7 +3,7 @@ import { edge, observe, packetTrace, activeFaults, affects } from './trace.js';
 import { review, download } from './review.js';
 import { nodeDetails, linkDetails } from './inspector.js';
 import { timeline, eventList, controls, windowQuery } from './timeline.js';
-import { topology } from './map.js';
+import { topology, arrange } from './map.js';
 
 const $ = (id) => document.getElementById(id);
 const graph = $('graph');
@@ -14,6 +14,76 @@ let busy = false, pending, timer, request = 0;
 let past, packetId, eventLimit = 80;
 const partition = ':partition:';
 let archive, workspace, draft, group, batchId, progress, cursor;
+let scope = '', editing = 'F1';
+const flows = () => s.flows || [{ id:'F1', source:s.source, destination:s.sink, pattern: s.duration && !s.sends
+  ? { type:'repeat', at:0, interval:s.interval } : { type:'manual' } }];
+const current = () => flows().find(f => f.id === editing) || flows()[0];
+const flowInputs = ['pattern', 'flowStart', 'flowEnd', 'period', 'flowCount'];
+function syncFlows() {
+  const items = flows();
+  if (!items.some(f => f.id === scope)) scope = '';
+  editing = scope || current().id;
+  const f = current(), p = f.pattern;
+  s.source = items[0].source;
+  s.sink = items[0].destination;
+  $('flow').replaceChildren(new Option('전체', ''), ...items.map(x => new Option(`${x.id} · ${x.source} → ${x.destination}`, x.id)));
+  $('editFlow').replaceChildren(...items.map(x => new Option(x.id, x.id)));
+  $('flow').value = scope;
+  $('editFlow').value = editing;
+  $('source').value = f.source;
+  $('sink').value = f.destination;
+  $('pattern').value = p.type;
+  $('flowStart').value = (p.at || 0) / 1000;
+  $('flowEnd').value = p.until ? p.until / 1000 : '';
+  $('period').value = p.interval || s.interval;
+  $('flowCount').value = p.count || 3;
+  $('startField').hidden = p.type === 'manual';
+  $('stopField').hidden = $('periodField').hidden = p.type !== 'repeat';
+  $('countField').hidden = p.type !== 'batch';
+}
+function focusFlow(id) {
+  scope = id;
+  packetId = null;
+  eventLimit = 80;
+  $('eventList').scrollTop = 0;
+  syncFlows();
+  if (frame) poll(); else render();
+}
+$('flow').onchange = $('editFlow').onchange = e => focusFlow(e.target.value);
+$('addFlow').onclick = () => {
+  remember();
+  s.flows ??= flows();
+  let i = 1;
+  while (s.flows.some(f => f.id === `F${i}`)) i++;
+  const id = `F${i}`;
+  s.flows.push({ ...current(), id, pattern:{ type:'manual' } });
+  focusFlow(id);
+};
+$('removeFlow').onclick = () => {
+  remember();
+  const first = s.flows[0].id;
+  s.flows = s.flows.filter(f => f.id !== editing);
+  if (s.sends) s.sends = s.sends.filter(x => (x.flow || first) !== editing);
+  focusFlow(s.flows[0].id);
+};
+for (const id of flowInputs) {
+  $(id).oninput = render;
+  $(id).onchange = () => {
+    if (!$(id).validity.valid) return;
+    remember();
+    s.flows ??= flows();
+    const type = $('pattern').value, p = { type };
+    if (type !== 'manual') p.at = millis('flowStart');
+    if (type === 'repeat') {
+      p.interval = +$('period').value;
+      if ($('flowEnd').value) p.until = millis('flowEnd');
+    }
+    if (type === 'batch') p.count = +$('flowCount').value;
+    current().pattern = p;
+    syncFlows();
+    render();
+  };
+}
 const locked = () => (busy && !draft) || !!pending || !!past || !!archive;
 const live = () => !draft && !batchId && !archive && !past && busy && frame?.summary.status === 'running';
 const linkId = (l) => edge(l.a, l.b);
@@ -48,10 +118,15 @@ document.querySelector('main').addEventListener('click', (e) => {
   const button = e.target.closest('button');
   if (!button) return;
   if (button.dataset.packet) {
+    if (button.dataset.flow) {
+      scope = button.dataset.flow;
+      syncFlows();
+    }
     packetId = +button.dataset.packet;
     tab(true);
     poll();
-  } else if (button.dataset.time) scrub(+button.dataset.time);
+  } else if (button.dataset.scope) focusFlow(button.dataset.scope);
+  else if (button.dataset.time) scrub(+button.dataset.time);
   else if (button.id === 'older') { eventLimit += 80; poll(); }
 });
 
@@ -73,6 +148,8 @@ function remember() {
 
 function load(scenario, routing = scenario.routing || 'dv') {
   s = structuredClone(scenario);
+  if (!archive && !batchId && !busy && scenario !== workspace?.scenario) scope = '';
+  editing = scope || flows()[0].id;
   $('seed').value = s.seed;
   $('remember').value = s.remember === false ? 'reset' : 'keep';
   $('end').value = s.duration ? s.duration / 1000 : '';
@@ -84,11 +161,13 @@ function load(scenario, routing = scenario.routing || 'dv') {
 }
 
 function rebuild(id) {
+  map?.disconnect();
   map = topology(graph, s, (target) => command('clear', { target }));
   for (const key of ['source', 'sink']) {
     $(key).replaceChildren(...s.nodes.map((n) => new Option(n.id, n.id)));
     $(key).value = s[key];
   }
+  syncFlows();
   select(id);
 }
 
@@ -111,9 +190,14 @@ function select(id) {
     $('plane').hidden = !l;
     $('control').value = l?.control ? 'all' : 'data';
     $('nameField').hidden = !n;
+    $('pinField').hidden = !n;
+    $('pin').checked = !!n?.pinned;
     $('delayField').hidden = !l;
     $('name').value = n?.id || '';
     $('delay').value = l?.ms || '';
+    $('capacityField').hidden = $('slotsField').hidden = !l;
+    $('capacity').value = l?.capacity || '';
+    $('slots').value = l?.slots || 4;
     $('remove').textContent = n ? '노드 삭제' : '링크 삭제';
     const choices = Object.keys(kinds).filter((k) => catalog.faults[k].target === (group ? 'group' : n ? 'node' : 'link'));
     $('type').replaceChildren(...choices.map((k) => new Option(kinds[k], k)));
@@ -127,6 +211,9 @@ function validation() {
   if (!$('seed').validity.valid) return '시드: 0~2147483647';
   if (!$('end').validity.valid) return '종료: 1~3,600초 또는 빈칸';
   if (s.duration && s.duration < lastPlan()) return '마지막 일정보다 늦게 종료하세요.';
+  if (flowInputs.some(id => !$(id).closest('label').hidden && !$(id).validity.valid)) return '흐름 설정을 확인하세요.';
+  if (flows().some(f => f.pattern.until != null && f.pattern.until <= f.pattern.at)) return '중단 시각을 확인하세요.';
+  if (link(selected) && (!$('capacity').validity.valid || !$('slots').validity.valid)) return '용량 1~1,000 · 송신 큐 1~64칸';
   if (node(selected)) {
     const name = $('name').value.trim();
     if (!validName.test(name))
@@ -167,12 +254,16 @@ $('networkFile').onchange = async (e) => {
   } catch (error) { notice('망 파일을 확인하세요. ' + error.message); }
 };
 $('save').onclick = () => download(`${s.source}-${s.sink}.network.json`, { ...s, routing: mode });
-for (const id of ['seed', 'remember', 'end', 'control']) {
+for (const id of ['seed', 'remember', 'end', 'control', 'capacity', 'slots']) {
   $(id).oninput = render;
   $(id).onchange = () => {
     if (!$(id).validity.valid) return;
     remember();
-    if (id === 'end') s.duration = millis(id) || null;
+    if (id === 'end') { s.duration = millis(id) || null; syncFlows(); }
+    if (id === 'capacity' || id === 'slots') {
+      if ($(id).value) link(selected)[id] = +$(id).value;
+      else delete link(selected)[id];
+    }
     if (id === 'seed') s.seed = +$(id).value;
     if (id === 'control') link(selected).control = $(id).value === 'all';
     if (id === 'remember') s.remember = $(id).value === 'keep';
@@ -195,13 +286,21 @@ $('remove').onclick = () => {
   for (const [key, other] of [['source', 'sink'], ['sink', 'source']]) {
     if (s[key] === selected) s[key] = s.nodes.find((n) => n.id !== s[other])?.id || '';
   }
+  for (const f of s.flows || []) {
+    if (f.source === selected) f.source = s.nodes.find(n => n.id !== f.destination)?.id || '';
+    if (f.destination === selected) f.destination = s.nodes.find(n => n.id !== f.source)?.id || '';
+  }
   rebuild();
 };
-for (const [key, other] of [['source', 'sink'], ['sink', 'source']]) {
+for (const key of ['source', 'sink']) {
   $(key).onchange = () => {
     remember();
-    if ($(key).value === s[other]) $(other).value = s[other] = s[key];
-    s[key] = $(key).value;
+    const f = current(), k = key === 'sink' ? 'destination' : 'source';
+    const other = k === 'source' ? 'destination' : 'source';
+    if ($(key).value === f[other]) f[other] = f[k];
+    f[k] = $(key).value;
+    if (!s.flows) Object.assign(s, { source:f.source, sink:f.destination });
+    syncFlows();
     render();
   };
 }
@@ -225,6 +324,10 @@ for (const key of ['name', 'delay', 'timeout']) {
       const rename = (id) => id === selected ? name : id;
       for (const f of s.faults) f.target = Array.isArray(f.target) ? f.target.map(rename)
         : f.target.split(':').map(rename).sort().join(':');
+      for (const f of s.flows || []) {
+        f.source = rename(f.source);
+        f.destination = rename(f.destination);
+      }
       if (s.source === selected) s.source = name;
       if (s.sink === selected) s.sink = name;
       rebuild(name);
@@ -248,13 +351,25 @@ $('add').onclick = () => choose('add');
 $('connect').onclick = () => choose('connect');
 document.onkeydown = (e) => { if (e.key === 'Escape') select(); };
 
-function position(e) {
-  const r = graph.getBoundingClientRect();
-  return {
-    x: Math.max(60, Math.min(900, Math.round((e.clientX - r.left) * 960 / r.width))),
-    y: Math.max(50, Math.min(325, Math.round((e.clientY - r.top) * 375 / r.height))),
-  };
-}
+$('pin').onchange = () => {
+  remember();
+  node(selected).pinned = $('pin').checked;
+  render();
+};
+$('layout').onclick = () => {
+  remember();
+  arrange(s);
+  map.fit();
+  render();
+};
+$('mapFit').onclick = () => map.fit();
+$('in').onclick = () => map.zoom(1.65, selected);
+$('out').onclick = () => map.zoom(1/1.65);
+graph.onwheel = e => {
+  if (e.ctrlKey) return;
+  e.preventDefault();
+  map.zoom(e.deltaY < 0 ? 1.25 : .8, null, e);
+};
 graph.onclick = (e) => {
   if (pending || e.target.closest('.fault') || (drag?.moved && e.detail)) return;
   const id = e.target.closest('[data-id]')?.dataset.id;
@@ -263,9 +378,13 @@ graph.onclick = (e) => {
     while (node('N' + i)) i++;
     const name = 'N' + i;
     remember();
-    s.nodes.push({ id: name, ...position(e) });
+    s.nodes.push({ id: name, ...map.world(e) });
     if (!s.source) s.source = name;
     else if (!s.sink) s.sink = name;
+    for (const f of s.flows || []) {
+      if (!f.source) f.source = name;
+      else if (!f.destination) f.destination = name;
+    }
     rebuild(name);
   } else if (tool === 'connect' && node(id)) {
     if (!first) {
@@ -282,19 +401,25 @@ graph.onclick = (e) => {
 };
 graph.onpointerdown = (e) => {
   const pick = e.target.closest('.node .pick');
-  if (archive || !pick || tool || !e.isPrimary || e.button !== 0) return;
-  drag = { point: node(pick.dataset.id), x: e.clientX, y: e.clientY, pointer: e.pointerId };
-  pick.setPointerCapture(e.pointerId);
+  if (tool || !e.isPrimary || e.button !== 0 || e.target.closest('.fault')) return;
+  drag = { point: !archive && pick ? node(pick.dataset.id) : null, x: e.clientX, y: e.clientY, pointer: e.pointerId };
+  e.target.setPointerCapture(e.pointerId);
 };
 graph.onpointermove = (e) => {
   if (drag?.pointer !== e.pointerId || !e.buttons) return;
   if (!drag.moved) {
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
-    saveLayout();
+    if (drag.point) saveLayout();
     drag.moved = true;
   }
-  Object.assign(drag.point, position(e));
-  map.position();
+  if (drag.point) {
+    Object.assign(drag.point, map.world(e));
+    map.position();
+  } else {
+    map.pan(e.clientX-drag.x, e.clientY-drag.y);
+    drag.x = e.clientX;
+    drag.y = e.clientY;
+  }
 };
 graph.onlostpointercapture = (e) => {
   if (drag?.pointer !== e.pointerId) return;
@@ -347,10 +472,11 @@ $('run').onclick = () => {
 };
 $('delivery').onchange = $('interval').oninput = $('amount').oninput = render;
 $('send').onclick = () => {
-  if (frame.summary.repeat) return command('repeat-stop');
+  const flow = current().id;
+  if (frame.summary.repeats[flow]) return command('repeat-stop', { flow });
   const delivery = $('delivery').value;
-  command('send', delivery === 'repeat' ? { interval: +$('interval').value }
-    : delivery === 'batch' ? { count: +$('amount').value } : {});
+  command('send', { flow, count: delivery === 'batch' ? +$('amount').value : 1,
+    interval: delivery === 'repeat' ? +$('interval').value : null });
 };
 
 function update(id, html) {
@@ -399,7 +525,7 @@ function render() {
   const faults = running ? activeFaults(view) : [];
   const trace = view && packetId ? packetTrace(view, packetId) : null;
   map.draw(running, first || selected, faults, error, trace, live() && !pending);
-  $('highlight').textContent = trace ? `#${trace.id} · 통과한 링크 ${trace.links.size}` : '';
+  $('highlight').textContent = trace ? `${trace.flow || ''} #${trace.id} · 통과한 링크 ${trace.links.size}` : '';
   $('history').hidden = $('tabs').hidden = !frame;
   $('partition').hidden = !!archive || !!batchId;
   $('partition').disabled = s.nodes.length < 2 || (frozen && !live()) || !!pending;
@@ -430,10 +556,14 @@ function render() {
   $('modes').hidden = frozen || !!draft;
   $('modes').disabled = !!validation();
   $('save').disabled = frozen || !!validation();
-  $('auto').textContent = s.duration && !s.sends ? `자동 전송 · ${s.interval} ms마다` : '';
+  $('auto').textContent = !s.flows && s.duration && !s.sends ? `자동 전송 · ${s.interval} ms마다` : '';
+  for (const id of [...flowInputs, 'editFlow']) $(id).disabled = frozen;
+  $('addFlow').disabled = frozen || flows().length >= 8 || s.nodes.length < 2;
+  $('removeFlow').disabled = frozen || flows().length <= 1;
   for (const key of ['new', 'example', 'timeout', 'mode', 'seed', 'remember', 'end', 'open']) $(key).disabled = frozen;
   $('source').disabled = $('sink').disabled = frozen || s.nodes.length < 2;
-  $('add').disabled = frozen || s.nodes.length >= 20;
+  $('add').disabled = frozen || s.nodes.length >= 30;
+  $('layout').disabled = frozen || s.nodes.length < 2;
   $('connect').disabled = frozen || s.nodes.length < 2 || s.links.length >= 60;
   $('undo').disabled = frozen || !undo.length;
   for (const action of ['add', 'connect']) $(action).setAttribute('aria-pressed', tool === action);
@@ -458,14 +588,26 @@ function render() {
     invalid ||= faultError;
   }
   $('validation').textContent = invalid;
-  const src = running?.nodes.get(s.source);
+  const f = current(), src = running?.nodes.get(f.source);
   $('route').textContent = error ? (error.startup ? '기동 실패' : '실행 오류')
-    : live() || past ? (src.status === 'running' ? pathText(src.path) : `출발 노드 ${states[src.status]}`)
-    : frozen ? '확인 중' : '실행 후 표시';
-  $('pair').textContent = `${s.source || '—'} → ${s.sink || '—'}`;
+    : live() || past ? flows().filter(x => !scope || x.id === scope).map(x => {
+      const n = view.nodes.get(x.source);
+      return `${x.id} · ${n.status === 'running' ? pathText(n.tables[x.id]?.path || []) : states[n.status]}`;
+    }).join('\n') : frozen ? '확인 중' : '실행 후 표시';
+  $('pair').textContent = `${f.id} · ${f.source || '—'} → ${f.destination || '—'}`;
+  const groups = view?.byFlow || {};
+  const rate = Object.values(groups).reduce((sum, x) => sum + x.rate, 0);
+  update('shares', view && flows().length > 1 ? '최근 2초 도착 ' + Object.entries(groups).map(([id,x]) =>
+    `<button data-scope="${id}" aria-pressed="${id === scope}">${id} · ${x.rate}건/초 · ${rate ? Math.round(100*x.rate/rate)+'%' : '—'}</button>`).join('') : '');
   $('batch').hidden = $('delivery').value !== 'batch';
   $('repeat').hidden = $('delivery').value !== 'repeat';
-  const repeat = !!r?.repeat;
+  const repeat = !past && r?.repeats?.[f.id];
+  if (repeat) {
+    $('delivery').value = 'repeat';
+    $('interval').value = repeat;
+    $('batch').hidden = true;
+    $('repeat').hidden = false;
+  }
   $('delivery').disabled = $('interval').disabled = $('amount').disabled = repeat || !!past;
   $('send').hidden = !!archive;
   $('send').textContent = repeat ? '반복 중단' : '보내기';
@@ -488,6 +630,7 @@ async function api(path, body) {
 function lastPlan() {
   let end = 0;
   for (const f of s.faults) end = Math.max(end, f.at + f.duration);
+  for (const {pattern:p} of s.flows || []) if (p.at != null) end = Math.max(end, p.until || p.at + 1);
   for (const item of s.sends || []) end = Math.max(end, item.at + 1);
   return end;
 }
@@ -495,7 +638,7 @@ function plans() {
   const items = s.faults.map((f, i) => `<div>${seconds(f.at)}–${seconds(f.at + f.duration)}초
     <b>${targetText(f.target)} · ${faultText(f)}</b><button data-remove="${i}">삭제</button></div>`);
   if (s.sends?.length) items.push(`<div>전송 ${s.sends.reduce((n, x) => n + x.count, 0)}건
-    <details><summary>시각별 전송</summary>${s.sends.map((x, i) => `<div>${seconds(x.at)}초 · ${x.count}건
+    <details><summary>시각별 전송</summary>${s.sends.map((x, i) => `<div>${x.flow || flows()[0].id} · ${seconds(x.at)}초 · ${x.count}건
     <button data-unsend="${i}">삭제</button></div>`).join('')}</details><button data-unsend="all">전송 일정 비우기</button></div>`);
   update('plans', items.join(''));
   $('scheduleFault').disabled = !s.nodes.length;
@@ -515,7 +658,8 @@ $('sendAt').oninput = render;
 $('scheduleSend').onclick = () => {
   remember();
   s.sends ??= [];
-  s.sends.push({ at: millis('sendAt'), count: $('delivery').value === 'batch' ? +$('amount').value : 1 });
+  s.sends.push({ flow:editing, at: millis('sendAt'), count: $('delivery').value === 'batch' ? +$('amount').value : 1 });
+  syncFlows();
   s.sends.sort((a, b) => a.at - b.at);
   render();
 };
@@ -526,8 +670,8 @@ $('scheduleFault').onclick = () => {
 $('modes').onclick = () => {
   $('trialEnd').value = (s.duration || Math.max(6000, lastPlan() + 1000)) / 1000;
   $('trialInterval').value = $('interval').value || s.interval;
-  $('autoSend').hidden = !!s.sends?.length;
-  $('trialInfo').textContent = `장애 ${s.faults.length}건 · 시드 ${s.seed} · ${s.sends?.length ? '예약한 전송만 실행' : '간격 반복'}`;
+  $('autoSend').hidden = !!s.sends?.length || !!s.flows;
+  $('trialInfo').textContent = `장애 ${s.faults.length}건 · 시드 ${s.seed} · ${s.flows ? '흐름 일정' : s.sends?.length ? '예약한 전송만 실행' : '간격 반복'}`;
   $('trials').showModal();
 };
 $('cancelTrials').onclick = () => $('trials').close();
@@ -581,7 +725,7 @@ async function copy(key, range) {
     if (range) notice(`${seconds(range[0])}–${seconds(range[1])}초를 0초부터 복사했습니다. 경계에 걸친 장애는 구간 안의 시간만 남겼습니다.`);
   } catch (e) { notice(e.message); }
 }
-const records = review(api, openRecord, copy);
+const records = review(api, openRecord, copy, () => scope, focusFlow);
 $('records').onclick = () => records.list();
 $('copy').onclick = () => copy(frame.summary.key);
 
@@ -633,6 +777,7 @@ async function poll(initial = false) {
     if (archive) query.set('key', archive);
     windowQuery(query, archive || frame?.summary.key);
     if (packetId) query.set('packet', packetId);
+    if (scope && s?.flows && frame && !initial) query.set('flow', scope);
     if (cursor != null && frame && !busy) {
       query.set('key', frame.summary.key);
       query.set('at', cursor);
@@ -668,6 +813,7 @@ async function poll(initial = false) {
         if (archive || initial || batchId || !s) load(frame.scenario, frame.summary.mode);
         if (batchId) cursor = null;
         if (archive) cursor ??= Math.max(0, frame.summary.elapsed - 1);
+        if (scope && s.flows && !query.has('flow')) return poll();
       }
       if (cursor != null) {
         query.set('key', frame.summary.key);
@@ -679,10 +825,6 @@ async function poll(initial = false) {
         past.summary = { ...past.summary, elapsed: past.at, status: 'replay', repeat: null };
         past.horizon = horizon;
         if (changed && packetId) tab(true);
-      }
-      if (!past && frame.summary.repeat) {
-        $('delivery').value = 'repeat';
-        $('interval').value = frame.summary.repeat;
       }
       if (frame.summary.recordingError != null) notice(`${seconds(frame.summary.recordingError)}초에 기록 중단 · 저장 공간을 확인하세요.`);
       if (!busy && !past && selected === partition) select();

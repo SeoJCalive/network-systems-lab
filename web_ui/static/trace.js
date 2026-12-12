@@ -11,7 +11,7 @@ export function observe(view) {
   view.connections = new Set(Object.keys(view.connections));
   view.faults = new Map(Object.values(view.faults).map((f) => [f.fid, f]));
   const e = view.latest;
-  if (e) view.packet = `#${e.id} ` + (e.kind === 'deliver' ? `도착 · ${e.path.join(' → ')} · ${e.ms} ms`
+  if (e) view.packet = `${e.flow ? e.flow+' ' : ''}#${e.id} ` + (e.kind === 'deliver' ? `도착 · ${e.path.join(' → ')} · ${e.ms} ms`
     : e.kind === 'send' ? '전송' : `${e.node}에서 재전송 소진`);
   return view;
 }
@@ -22,7 +22,7 @@ export function packetTrace(frame, id) {
   for (const e of hops) {
     if (e.kind === 'receive' || e.kind === 'duplicate') links.add(edge(e.peer, e.node));
   }
-  return { id, hops, links };
+  return { id, flow:hops[0]?.flow, hops, links };
 }
 
 export function activeFaults(frame) {

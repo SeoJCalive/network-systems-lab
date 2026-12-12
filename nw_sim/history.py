@@ -122,6 +122,9 @@ def apply(state, e):
             if e.get('reason') == 'overflow':
 
                 n['overflow'][peer] = n['overflow'].get(peer, 0) + 1
+                if seq:
+                    lost = stats.setdefault('overflow', {})
+                    lost[fid] = lost.get(fid, 0) + 1
     elif kind in ('send', 'receive'):
         n['processed'] += 1
         n['seen'].append(seq)
