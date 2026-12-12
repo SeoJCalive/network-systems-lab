@@ -16,27 +16,27 @@ class Metric:
 
 METRICS = {
     'planned': Metric('slot', '계획', add=lambda s, e: e['count']),
-    'dispatch': Metric('dispatch', '제어기 지시'),
-    'send': Metric('send', '실제 송신'),
-    'deliver': Metric('deliver', '고유 도착'),
+    'dispatch': Metric('dispatch', '전송 요청'),
+    'send': Metric('send', '실제 전송'),
+    'deliver': Metric('deliver', '중복 제외 도착'),
     'latency': Metric('deliver', '평균 지연', 'ms', lambda s, e: e['ms'],
                       lambda c: round(c['latency'] / c['deliver'], 1) if c['deliver'] else None),
     'skipped': Metric('skipped', '계획 누락', add=lambda s, e: e['count']),
     'retry': Metric('retry', '재전송'),
     'drop': Metric('drop', '버림'),
-    'overflow': Metric('drop', '큐 초과', add=lambda s, e: int(e.get('reason') == 'overflow')),
+    'overflow': Metric('drop', '대기열 초과', add=lambda s, e: int(e.get('reason') == 'overflow')),
     'routeChanges': Metric('route', '출발지 경로 변경', add=lambda s, e: int(s['routed'] and e['node'] == s['source'])),
     'ack': Metric('ack', 'ACK 수신'),
-    'duplicate': Metric('duplicate', '중복 억제'),
-    'exhausted': Metric('exhausted', '재전송 소진'),
-    'control': Metric('control', '경로 광고'),
-    'redelivery': Metric('redelivery', '재전달'),
+    'duplicate': Metric('duplicate', '중복 무시'),
+    'exhausted': Metric('exhausted', '재전송 한도 도달'),
+    'control': Metric('control', '경로 알림'),
+    'redelivery': Metric('redelivery', '같은 패킷 다시 전달'),
     'controlDrops': Metric('drop', '제어 메시지 버림', add=lambda s, e: int('id' not in e)),
     'unfinished': Metric('drained', '미완료', add=lambda s, e: len(e['remaining'])),
-    'deliveryRate': Metric(None, '고유 도착률', '%'),
-    'throughput': Metric(None, '부하 중 도착', '건/초'),
+    'deliveryRate': Metric(None, '최종 도착률', '%'),
+    'throughput': Metric(None, '전송 중 도착', '건/초'),
     'firstArrival': Metric(None, '실행 시작 → 첫 도착', 'ms'),
-    'recovery': Metric(None, '첫 도착까지', 'ms'),  # Computed in the selected fault window.
+    'recovery': Metric(None, '장애 후 첫 도착까지', 'ms'),  # Computed in the selected fault window.
 }
 BY_EVENT = {}
 for key, metric in METRICS.items():

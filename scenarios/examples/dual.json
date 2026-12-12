@@ -1,6 +1,6 @@
 {
   "name": "원본 이중 경로",
-  "description": "R1 정지와 링크 단절",
+  "description": "수동 전송 · R1 정지와 연결 끊김",
   "scenario": {
     "version": 1,
     "seed": 42,

@@ -1,6 +1,6 @@
 {
   "name": "직통과 경유",
-  "description": "A – T 혼잡과 큐 초과",
+  "description": "수동 전송 · A–T가 혼잡할 때",
   "scenario": {
     "version": 1,
     "seed": 42,

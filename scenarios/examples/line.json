@@ -1,6 +1,6 @@
 {
   "name": "직선 중계",
-  "description": "마지막 홉에서 ACK만 손실",
+  "description": "수동 전송 · 도착 확인만 사라질 때",
   "scenario": {
     "version": 1,
     "seed": 42,

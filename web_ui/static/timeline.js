@@ -5,11 +5,11 @@ const labels = {
   drain: '신규 전송 중단', drained: '전송 대기 종료', skipped: '출발 노드 중지 · 전송 건너뜀',
   release: '해제 요청', repeat: '반복 시작', repeatStop: '반복 중단',
   ready: '기동', exit: '종료', pause: '일시 정지', resume: '재개', open: 'TCP 연결', close: 'TCP 끊김',
-  unreachable: '도달 불가', send: '전송', receive: '수신', duplicate: '중복 억제', ack: 'ACK 수신', relayAck: 'ACK 중계',
-  timeout: 'ACK 시간 초과', exhausted: '재전송 소진', redelivery: '다시 도착', error: '실행 오류',
+  unreachable: '도달 불가', send: '전송', receive: '수신', duplicate: '중복 무시', ack: 'ACK 수신', relayAck: 'ACK 중계',
+  timeout: 'ACK 대기 시간 초과', exhausted: '재전송 한도 도달', redelivery: '같은 패킷 다시 전달', error: '실행 오류',
   plan: '예약', fault: '적용 중', applied: '적용됨', restore: '해제', missed: '놓침',
 };
-const reasons = { loss: '손실', overflow: '큐 초과', closed: '연결 끊김', 'no route': '경로 없음' };
+const reasons = { loss: '손실', overflow: '대기열 초과', closed: '연결 끊김', 'no route': '경로 없음' };
 
 function row(e, trace) {
   let text = e.reason === 'late' ? '시각 지남 · 전송 건너뜀' : labels[e.kind];
@@ -29,6 +29,7 @@ function row(e, trace) {
   if (e.kind === 'route') text = `경로 · ${pathText(e.path)}`;
   if (e.kind === 'drop') text = `${e.frame || ''} ${reasons[e.reason] || kinds[e.reason] || '버림'}`;
   if (e.kind === 'effect') text = `${e.frame} · ${kinds[e.effect]}${e.extra != null ? ` +${e.extra} ms` : e.taken ? ' 적용' : ' 미적용'}`;
+  text = text.replace(/^DATA\b/, '데이터');
   return `<div class="event"><button data-time="${e.t}" title="수신 ${seconds(e.t)}초로 이동">${seconds(e.occurred ?? e.t)}초</button>
     ${trace ? '' : `<span>${e.id ? packetButton(e.id, e.flow) : e.flow || e.flows?.join(' ') || ''}</span>`}<span>${where}</span><span>${text}</span></div>`;
 }
@@ -36,7 +37,7 @@ function row(e, trace) {
 export function eventList(view, trace, limit) {
   const events = trace ? trace.hops : view.log;
   const list = $('eventList');
-  const title = trace ? `${trace.flow || ''} #${trace.id} 추적` : `${view.flow || ''} 이벤트`;
+  const title = trace ? `${trace.flow || ''} #${trace.id} 추적` : `${view.flow || '전체'} 이벤트`;
   const changed = $('eventTitle').textContent !== title;
   if (!changed && !trace && list.scrollTop && list.dataset.limit === String(limit) &&
       view.summary.status === 'running' && list.dataset.key === view.summary.key) return;
@@ -140,7 +141,7 @@ export function timeline(frame, cursor, elapsed = frame.summary.elapsed, arrival
     range = focus = null;
   }
   const time = cursor ?? elapsed;
-  $('clock').textContent = `${cursor == null ? '' : '다시 보기 · '}${seconds(time)}초`;
+  $('clock').textContent = `${frame.flow ? frame.flow+' · ' : ''}${cursor == null ? '' : '다시 보기 · '}${seconds(time)}초`;
   faults = [...frame.faults.values()].sort((a,b) => at(a)-at(b));
   all = faults.reduce((max, f) => f.duration ? Math.max(max, f.at+f.duration) : max, Math.max(1, elapsed));
   const [left,right] = range || [0, all], span = right-left;

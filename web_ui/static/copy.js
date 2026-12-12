@@ -1,7 +1,7 @@
 export const states = {
   draining: '남은 전송 처리 중', imported: '가져옴', skipped: '건너뜀',
-  starting: '기동 중', running: '실행 중', paused: '일시 정지', exit: '종료',
-  error: '실행 실패', stopped: '중지됨', finished: '완료', limit: '로그 한도 도달',
+  starting: '시작 중', running: '실행 중', paused: '일시 정지', exit: '종료',
+  error: '실행 실패', stopped: '중지됨', finished: '완료', limit: '기록 한도 도달',
 };
 
 export const kinds = {}, modes = {}, catalog = {};

@@ -5,8 +5,8 @@ from .protocol import Router, shortest
 
 class LinkState(Router):
     scope = ()  # one LSDB and one flood per node
-    label = '링크 상태'
-    reason = '양쪽이 알린 링크의 최단 경로'
+    label = '링크 상태(LS)'
+    reason = '양쪽이 연결을 알린 링크로 최단 경로 계산'
     columns = ['알린 노드', '이웃과 비용 (ms)']
     evidence = 'database'
 

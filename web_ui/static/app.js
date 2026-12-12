@@ -15,6 +15,7 @@ let past, packetId, eventLimit = 80;
 const partition = ':partition:';
 let archive, workspace, draft, group, batchId, progress, cursor;
 let scope = '', editing = 'F1';
+let exampleName = '';
 const flows = () => s.flows || [{ id:'F1', source:s.source, destination:s.sink, pattern: s.duration && !s.sends
   ? { type:'repeat', at:0, interval:s.interval } : { type:'manual' } }];
 const current = () => flows().find(f => f.id === editing) || flows()[0];
@@ -26,7 +27,8 @@ function syncFlows() {
   const f = current(), p = f.pattern;
   s.source = items[0].source;
   s.sink = items[0].destination;
-  $('flow').replaceChildren(new Option('전체', ''), ...items.map(x => new Option(`${x.id} · ${x.source} → ${x.destination}`, x.id)));
+  $('scopeBar').hidden = items.length < 2;
+  $('flow').replaceChildren(new Option('모든 흐름', ''), ...items.map(x => new Option(`${x.id} · ${x.source} → ${x.destination}`, x.id)));
   $('editFlow').replaceChildren(...items.map(x => new Option(x.id, x.id)));
   $('flow').value = scope;
   $('editFlow').value = editing;
@@ -139,11 +141,12 @@ function notice(message = '') {
 
 function saveLayout() {
   if (undo.length === 50) undo.shift();
-  undo.push({ scenario: structuredClone(s), mode });
+  undo.push({ scenario: structuredClone(s), mode, exampleName });
 }
 
 function remember() {
   saveLayout();
+  exampleName = '';
   packetId = frame = null;
   notice();
 }
@@ -215,12 +218,12 @@ function validation() {
   if (!$('timeout').validity.valid) return 'ACK 대기: 50~20,000 ms';
   if (!s.duration && !$('limitMiB').validity.valid) return '기록 한도: 1~16,384 MiB';
   if (!$('retries').validity.valid) return `재전송: 0~${catalog.maxRetries}회`;
-  if (!$('seed').validity.valid) return '시드: 0~2147483647';
+  if (!$('seed').validity.valid) return '난수 시작값: 0~2147483647';
   if (!$('end').validity.valid) return '종료: 1~3,600초 또는 빈칸';
   if (s.duration && s.duration < lastPlan()) return '마지막 일정보다 늦게 종료하세요.';
   if (flowInputs.some(id => !$(id).closest('label').hidden && !$(id).validity.valid)) return '흐름 설정을 확인하세요.';
   if (flows().some(f => f.pattern.until != null && f.pattern.until <= f.pattern.at)) return '중단 시각을 확인하세요.';
-  if (link(selected) && (!$('capacity').validity.valid || !$('slots').validity.valid)) return '용량 1~1,000 · 송신 큐 1~64칸';
+  if (link(selected) && (!$('capacity').validity.valid || !$('slots').validity.valid)) return '용량 1~1,000 · 대기열 1~64칸';
   if (node(selected)) {
     const name = $('name').value.trim();
     if (!validName.test(name))
@@ -241,13 +244,16 @@ $('examples').ontoggle = () => {
   $('examples').style.top = rect.bottom + 6 + 'px';
   $('examples').style.left = Math.max(8, Math.min(innerWidth - 296, rect.right - 282)) + 'px';
 };
-$('examples').onclick = (e) => {
-  const name = e.target.closest('button')?.dataset.example;
+function openExample(name) {
   if (!name || locked()) return;
-  $('examples').hidePopover();
+  if ($('examples').matches(':popover-open')) $('examples').hidePopover();
   remember();
+  exampleName = catalog.examples[name].name;
   load(examples[name]);
-};
+  $('run').focus();
+}
+$('examples').onclick = e => openExample(e.target.closest('button')?.dataset.example);
+$('bottleneck').onclick = () => openExample('bottleneck');
 $('open').onclick = () => $('networkFile').click();
 $('networkFile').onchange = async (e) => {
   const file = e.target.files[0];
@@ -286,6 +292,7 @@ for (const id of ['seed', 'remember', 'end', 'control', 'capacity', 'slots', 'li
 $('undo').onclick = () => {
   const prev = undo.pop();
   packetId = frame = null;
+  exampleName = prev.exampleName;
   load(prev.scenario, prev.mode);
 };
 $('back').onclick = () => select();
@@ -597,6 +604,14 @@ function render() {
   for (const action of ['add', 'connect']) $(action).setAttribute('aria-pressed', tool === action);
   graph.dataset.tool = tool || '';
   $('counts').textContent = `노드 ${s.nodes.length} · 링크 ${s.links.length}`;
+  $('startHere').hidden = frozen || !!view || !!selected || !!tool || s.nodes.length < 2;
+  $('networkName').textContent = exampleName || '내 망';
+  $('bottleneck').hidden = !!exampleName || !examples?.bottleneck;
+  const automatic = flows().some(f => f.pattern.type !== 'manual') || s.sends?.length || s.repeats?.length;
+  $('nextStep').textContent = automatic ? '실행하면 일정에 따라 자동으로 보냅니다.' : '실행 후 보내기를 눌러 패킷을 전송하세요.';
+  $('editFlow').hidden = flows().length === 1;
+  $('removeFlow').hidden = $('removeFlow').disabled;
+  $('editFlow').parentElement.hidden = frozen && flows().length === 1;
   $('hint').textContent = start ? '노드를 기동하고 TCP 연결을 확인합니다.'
     : past ? (busy ? '다시 보는 동안에도 망은 계속 실행됩니다.' : '다시 보기')
     : frozen ? '노드를 끌어 옮기거나, 노드와 링크를 눌러 내부 상태를 확인하세요.'
@@ -642,7 +657,7 @@ function render() {
   const badAmount = (!$('batch').hidden && !$('amount').validity.valid) || (!$('repeat').hidden && !$('interval').validity.valid);
   $('send').disabled = !live() || !!pending || (!repeat && (src.status !== 'running' || badAmount));
   const counts = view?.counts;
-  $('totals').textContent = `보냄 ${counts?.send || 0}　도착 ${counts?.deliver || 0}　재전송 ${counts?.retry || 0}`;
+  $('totals').textContent = counts ? `${view.flow || '전체'} · 보냄 ${counts.send}　도착 ${counts.deliver}　재전송 ${counts.retry}` : '';
   $('packet').textContent = !past && badAmount ? ($('batch').hidden ? '간격: 100~10,000 ms' : '묶음: 2~20건') : view?.packet || '';
 }
 
@@ -706,16 +721,32 @@ $('scheduleFault').onclick = () => {
 $('axis').onchange = () => {
   $('trialOrder').textContent = $('axis').value === 'reliability'
     ? `${modes[mode]} · 모든 흐름에 ${Object.values(catalog.reliability).join(' → ')} 순으로 적용합니다.`
-    : Object.values(modes).join(' → ') + ' 순으로 같은 망과 시드, 일정을 씁니다.';
+    : Object.values(modes).join(' → ') + ' 순으로 같은 조건에서 실행합니다.';
 };
 $('modes').onclick = () => {
   $('axis').onchange();
   $('trialEnd').value = (s.duration || Math.max(6000, lastPlan() + 1000)) / 1000;
   $('trialInterval').value = $('interval').value || s.interval;
   $('autoSend').hidden = !!s.sends?.length || !!s.flows;
-  $('trialInfo').textContent = `장애 ${s.faults.length}건 · 시드 ${s.seed} · ${s.flows ? '흐름 일정' : s.sends?.length ? '예약한 전송만 실행' : '간격 반복'}`;
+  trialPlan();
    records.setup();
 };
+function trialPlan() {
+  const duration = millis('trialEnd');
+  if (!$('trialEnd').validity.valid || !$('trialInterval').validity.valid || duration < lastPlan()) {
+    $('trialInfo').textContent = '실행 시간과 전송 간격을 확인하세요.';
+    return;
+  }
+  let count = (s.sends || []).reduce((n,x) => n + x.count, 0);
+  if (!$('autoSend').hidden) count = Math.ceil(duration / +$('trialInterval').value);
+  for (const p of [...(s.flows || []).map(f => f.pattern), ...(s.repeats || [])]) {
+    if (p.type === 'repeat') count += Math.ceil(((p.until || duration) - p.at) / p.interval);
+    else if (p.type !== 'manual') count += p.count || 1;
+  }
+  $('trialInfo').textContent = `한 번에 장애 ${s.faults.length}건 · 전송 예정 ${count}건` + (count ? '' : ' · 패킷 없이 경로만 비교합니다.');
+}
+$('trialEnd').oninput = $('trialInterval').oninput = trialPlan;
+$('fromRecords').onclick = () => records.list();
  $('cancelTrials').onclick = () => records.back();
 $('startTrials').onclick = () => {
   if (['trialEnd', 'trialsCount', 'trialInterval'].some((id) => !$(id).reportValidity())) return;
@@ -812,7 +843,7 @@ async function poll(initial = false) {
       $('retries').max = catalog.maxRetries;
       $('examples').replaceChildren(...Object.entries(catalog.examples).map(([key, { name, description }]) => {
         const button = document.createElement('button'), label = document.createElement('b');
-        label.textContent = name;
+        label.textContent = name + ' 열기';
         button.dataset.example = key;
         button.append(label, description);
         return button;

@@ -2,8 +2,8 @@ from .protocol import Router
 
 
 class DistanceVector(Router):
-    label = '거리 벡터'
-    reason = '합계가 가장 낮은 경로'
+    label = '거리 벡터(DV)'
+    reason = '이웃까지의 비용과 남은 비용의 합이 가장 작은 길'
     columns = ['이웃', '비용', '이웃의 제안', '합계 (ms)']
     evidence = 'offers'
 

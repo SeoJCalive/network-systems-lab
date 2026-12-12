@@ -38,16 +38,15 @@ header { padding-block: 22px; gap: 32px; }
 #notice { padding: 10px; border: 1px solid; margin-bottom: 12px; }
 main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 324px;
+  grid-template-columns: minmax(0, 1fr) 356px;
   border: 1px solid;
   margin-bottom: 20px;
 }
 .stage { min-width: 0; display: flex; flex-direction: column; }
-.tools { padding: 18px 22px; }
-#hint { padding: 12px 22px 18px; font-size: 14px; }
-.canvas { overflow: auto; flex: 1; display: flex; min-height: clamp(355px, 100vh - 368px, 650px); }
-#graph { position: relative; flex: 1; margin: 20px 28px 44px; user-select: none; }
-.canvas { overflow: hidden; }
+.tools { padding: 12px 18px; gap: 8px; }
+#hint { padding: 8px 18px 12px; font-size: 14px; }
+.canvas { overflow: hidden; flex: 1; display: flex; min-height: 310px; }
+#graph { position: relative; flex: 1; margin: 24px 28px; user-select: none; }
 #graph { touch-action: none; cursor: move; }
 #graph.dense .node .pick { border-radius: 50%; min-width: 14px; min-height: 14px; padding: 0; border: 2px solid; }
 .dense .node small, .dense .link .pick:not([aria-pressed=true]):not(:focus) { display: none; }
@@ -102,8 +101,12 @@ line.emphasis { stroke-width: 2.5px; }
 .above .fault { top: auto; bottom: calc(100% + 6px); }
 .fault button { padding: 3px 8px; min-height: 32px; }
 aside { border-left: 1px solid; display: flex; flex-direction: column; min-width: 0; }
-aside section { padding: 24px; }
-aside section, #edit, #inspect, #active, #apply { display: grid; gap: 22px; }
+aside section { padding: 16px 18px; }
+aside section, #edit, #inspect, #active, #apply { display: grid; gap: 12px; }
+aside section > *, aside details, aside label { min-width: 0; }
+aside details label { margin-top: 8px; }
+#settings details { border-top: 1px solid; padding-top: 10px; }
+#settings select { min-width: 0; }
 aside label, aside p { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 #name, #mode, #type { width: 162px; }
 #ackField { justify-content: start; }
@@ -122,7 +125,15 @@ aside label, aside p { display: flex; align-items: center; justify-content: spac
 #packet:empty { display: none; }
 .tabs, #active:empty, #highlight:empty { display: none; }
 main.observing { grid-template-columns: minmax(0, 1fr) clamp(390px, 32vw, 460px); }
-.observing aside { grid-column: 2; grid-row: 1 / 3; overflow-y: auto; height: clamp(552px, 100vh - 410px, 720px); }
+@media (min-width: 901px) {
+  aside { grid-column: 2; grid-row: 1 / 4; overflow-y: auto; height: clamp(620px, 100vh - 150px, 760px); }
+  main.observing aside { grid-row: 1 / 3; height: clamp(528px, 100vh - 426px, 670px); }
+  main .traffic, main #plan { grid-column: 1; padding: 12px 18px; min-width: 0; }
+  main:not(.observing) .stage { min-height: 416px; }
+  .traffic, #plan { align-content: start; }
+  .stage { grid-row: 1; }
+  main { grid-template-rows: 1fr auto auto; }
+}
 .observing .stage { min-height: 0; }
 .observing .canvas { min-height: 310px; }
 .observing .traffic { grid-column: 1; padding: 12px 18px; gap: 8px; }
@@ -157,7 +168,19 @@ th:last-child, td:last-child { text-align: right; padding-right: 0; }
 #route { white-space: pre-line; }
 #settings .row { flex-wrap: wrap; gap: 6px; }
 .tools { flex-wrap: wrap; }
-#flow { max-width: 196px; }
+#scopeBar { padding: 10px 18px; border-bottom: 1px solid; flex-wrap: wrap; gap: 6px 12px; }
+#startHere { padding: 10px 18px; flex-wrap: wrap; border-bottom: 1px solid; }
+#startHere button { margin-left: auto; font-weight: bold; }
+@media (max-width: 630px) {
+  #startHere { padding: 8px 12px; }
+  #startHere span { order: 3; width: 100%; }
+}
+#scopeBar label { max-width: 100%; }
+#flow { max-width: min(264px, 61vw); }
+@media (max-width: 630px) {
+  #scopeBar { padding: 8px 12px; }
+  #graph { margin-block: 20px; }
+}
 .slots span + span { border-left: 1px solid; }
 .ids { display: flex; gap: 4px 9px; flex-wrap: wrap; max-height: 74px; overflow: auto; align-items: baseline; }
 .ids > span { white-space: nowrap; }
@@ -169,9 +192,11 @@ th:last-child, td:last-child { text-align: right; padding-right: 0; }
 #history .row > :last-child { margin-left: auto; }
 #untrace { min-height: 30px; padding: 3px 8px; }
 .events { border-left: 1px solid; }
-#eventList { height: 230px; overflow: auto; margin-top: 6px; font-size: 14px; }
-.event { display: grid; grid-template-columns: 76px 84px minmax(72px, 1fr) 1.5fr; align-items: baseline; border-top: 1px solid #bbb; padding: 2px 0; gap: 6px; overflow-wrap: anywhere; }
-.tracing .event { grid-template-columns: 76px minmax(72px, 1fr) 1.5fr; }
+#eventList { height: 230px; overflow: auto; margin-top: 6px; font-size: 14px; display: grid; align-content: start;
+  grid-template-columns: max-content fit-content(21%) fit-content(26%) 1fr; column-gap: 10px; }
+#eventList.tracing { grid-template-columns: max-content fit-content(30%) 1fr; }
+.event { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: baseline; border-top: 1px solid #bbb; padding: 2px 0; overflow-wrap: anywhere; }
+.event span { min-width: 0; }
 .tracing .event, .tracing .event button { min-height: 0; padding-block: 2px; }
 .tracing .event button { padding-block: 0; }
 .observing .link.side .fault { top: auto; bottom: calc(100% + 6px); }
@@ -281,7 +306,7 @@ th:last-child, td:last-child { text-align: right; padding-right: 0; }
   .observing .sender #interval { width: 72px; }
   #plot { margin-left: 66px; font-size: 11px; }
   #latency b { right: calc(100% + 10px); }
-  .event { grid-template-columns: 62px 70px minmax(60px, 1fr) 1.35fr; gap: 3px; }
+  #eventList { column-gap: 5px; }
   #apply input[type=number] { width: 77px; }
   #inspect { font-size: 13px; }
   #history .row { gap: 6px; }
@@ -302,7 +327,7 @@ header { gap: 16px; }
 #examples button { width: 100%; border: 0; text-align: left; line-height: 1.35; padding: 6px 14px; }
 #examples button + button { border-top: 1px solid #aaa; }
 #examples b, .record small { display: block; }
-#settings { gap: 14px; }
+#settings { gap: 10px; }
 #auto:empty { display: none; }
 #plan { padding: 14px 22px; border-top: 1px solid; grid-column: 1 / -1; font-size: 14px; }
 #plan .row > span { margin-left: auto; }
