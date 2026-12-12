@@ -138,7 +138,7 @@ class API:
                 keys = [r['key'] for r in history.records(batch=param('batch')) if r['status'] == 'finished']
             require(not param('batch') or len(keys) >= len(MODES), '비교를 마친 기록이 부족합니다.')
             require(param('batch') or len(keys) == 2, '비교할 기록 두 개를 선택하세요.')
-            return compare(history, keys, int(param('anchor', 0)))
+            return compare(history, keys, int(param('anchor', 0)), param('flow'), param('full') == '1')
         require(path == '/api/view', 'Unknown resource')
         if not key and not live:
             return result

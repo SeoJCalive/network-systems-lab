@@ -4,7 +4,8 @@ from statistics import median
 
 from .faults import FAULTS
 from .metrics import METRICS
-from .scenario import require, validate
+from .scenario import flows, require, validate
+from .history import totals
 
 
 def conditions(history, key, start=0, end=None):
@@ -22,10 +23,12 @@ def conditions(history, key, start=0, end=None):
             if at < start or end is not None and at >= end:
                 continue
             count = e.get('count', 1)
-            if sends and sends[-1]['at'] == at-start and sends[-1]['count'] + count <= 20:
+            tag = dict(flow=e['flow']) if 'flows' in s else {}
+            if (sends and sends[-1]['at'] == at-start and sends[-1]['count'] + count <= 20
+                    and sends[-1].get('flow') == tag.get('flow')):
                 sends[-1]['count'] += count
             else:
-                sends.append(dict(at=at-start, count=count))
+                sends.append(dict(at=at-start, count=count, **tag))
         elif 'fault' in e:
             f = e['fault'].copy()
             fid = f.pop('fid')
@@ -51,6 +54,8 @@ def conditions(history, key, start=0, end=None):
     else:
         require(not start, '끝 시각을 지정하세요.')
     s.update(sends=sends, faults=sorted(faults, key=lambda f: f['at']))
+    for f in s.get('flows', []):
+        f['pattern'] = dict(type='manual')  # slots already include automatic and interrupted repeats
     if s['duration'] is not None:
         s['duration'] = max([s['duration'], *(item['at']+1 for item in sends),
                              *(f['at']+f['duration'] for f in faults)])
@@ -78,7 +83,7 @@ def interventions(history, key):
     return list(entries.values()), matched
 
 
-def window(anchor, entries, end, events, source, restoring=False):
+def window(anchor, entries, end, events, restoring=False):
     f = anchor['fault']
     zero = anchor.get('restored') if restoring else anchor['zero']
     if zero is None:
@@ -102,7 +107,7 @@ def window(anchor, entries, end, events, source, restoring=False):
         if t >= boundary:
             break
         kind = e['kind']
-        if kind == 'route' and e['node'] == source and route is None:
+        if kind == 'route' and route is None:
             route = t - zero
         if kind == ('reachable' if restoring else 'unreachable') and detection is None:
             if FAULTS[f['type']].touches(f['target'], e['node'], e['peer']):
@@ -116,9 +121,12 @@ def window(anchor, entries, end, events, source, restoring=False):
                 opportunities=len(opportunities), overlap=overlap, until=boundary)
 
 
-def measure(history, key, anchor, entries):
+def measure(history, key, anchor, entries, flow=None, full=False):
     s, info = history.get(key)
     zero = anchor['zero'] if anchor else 0
+    specs = {f['id']: f for f in flows(s)}
+    first = next(iter(specs))
+    parts = (history.view(key, limit=1, window=(0, 0))['byFlow'] if len(specs) > 1 else {})
     observed, manual, intervals, changes = [], [], [], []
     stop = info['elapsed']
     reasons = Counter()
@@ -128,47 +136,83 @@ def measure(history, key, anchor, entries):
         if kind == 'drain':
             stop = t
         elif kind in ('repeat', 'repeatStop'):
-            intervals.append(dict(at=t, interval=e.get('interval')))
+            intervals.append(dict(flow=e.get('flow', first), at=e.get('at', t), interval=e.get('interval')))
         elif kind == 'slot':
             if e['origin'] == 'manual':
-                manual.append(dict(at=e['at'], count=e['count']))
+                manual.append(dict(flow=e.get('flow', first), at=e['at'], count=e['count']))
         elif kind == 'skipped':
             reasons[e.get('reason', 'unknown')] += e['count']
+            if parts:
+                parts[e['flow']].setdefault('misses', Counter())[e.get('reason', 'unknown')] += e['count']
+        elif kind == 'route':
+            for fid in e.get('flows', [first]):
+                if e['node'] == specs[fid]['source']:
+                    observed.append((t, dict(e, flow=fid)))
+                    changes.append(dict(flow=fid, t=t-zero, received=e['t'], path=e['path']))
         else:
             observed.append((t, e))
-            if kind == 'route' and e['node'] == s['source']:
-                changes.append(dict(t=t-zero, received=e['t'], path=e['path']))
     observed.sort(key=lambda item: item[0])
-    times = [t for t, e in observed if e['kind'] == 'send']
-    gaps = [b-a for a, b in zip(times, times[1:])] if info.get('timing') else []
+    # Limit sampling before binning. Keep the full-resolution seek key separate from displayed offsets.
+    low, high = 0, info['elapsed']
+    if anchor and not full:
+        span = max(1000, min(30000, anchor.get('until', zero+2000) - zero))
+        low, high = max(0, zero-span), min(high, zero+2*span)
     if not info.get('timing'):
         info['planned'] = None
         if info.get('legacy'):
             info['dispatch'] = None
-    load = {name: round(info[name]*1000/stop, 2) if info.get(name) is not None and stop else None
-            for name in ('planned', 'dispatch', 'send', 'deliver')}
+    def metrics(counts, events):
+        times = [t for t, e in events if e['kind'] == 'send']
+        gaps = [b-a for a, b in zip(times, times[1:])] if info.get('timing') else []
+        rates = {k: round(counts[k]*1000/stop, 2) if counts.get(k) is not None and stop else None
+                 for k in ('planned', 'dispatch', 'send', 'deliver')}
+        values = dict(counts, rates=rates, throughput=rates['deliver'],
+                      deliveryRate=round(100*counts['deliver']/counts['send'], 2) if counts.get('send') else None,
+                      medianGap=median(gaps) if gaps else None, maxGap=max(gaps, default=None),
+                      detection=None, route=None, recovery=None, arrival=None, opportunities=0,
+                      firstArrival=next((t for t, e in events if e['kind'] == 'deliver'), None))
+        if anchor:
+            args = anchor, entries, info['elapsed']+1, events
+            values.update(window(*args), restored=window(*args, restoring=True))
+        return values
     plans = [e['fault'] for e in history.events(key, 'plan')]
     if plans:
         s['faults'] = plans
     actions = [dict(a['fault'], at=a['request'], end=a.get('until')) for a in entries if 'at' not in a['fault']]
-    result = dict(info, scenario=s, manual=actions, manualSends=manual, intervals=intervals, rates=load,
-                  medianGap=median(gaps) if gaps else None, maxGap=max(gaps, default=None), misses=reasons,
-                  zero=zero, series=history.points(key, 0, info['elapsed'], zero), changes=changes,
-                  detection=None, route=None, recovery=None, arrival=None, opportunities=0)
-    if anchor:
-        args = (anchor, entries, info['elapsed']+1, observed, s['source'])
-        result.update(window(*args), restored=window(*args, restoring=True))
-    return result
+    by_flow = {}
+    for fid, part in parts.items():
+        events = [(t, e) for t, e in observed if e.get('flow', fid) == fid]
+        by_flow[fid] = dict(metrics(totals(part), events), misses=part.get('misses', {}))
+    selected = flow if flow in parts else None
+    result = metrics(info, observed)
+    if selected:
+        result.update(by_flow[selected])
+        intervals = [e for e in intervals if e['flow'] == selected]
+        changes = [e for e in changes if e['flow'] == selected]
+        reasons = result['misses']
+    return dict(result, scenario=s, manual=actions, manualSends=manual, intervals=intervals, misses=reasons,
+                zero=zero, domain=[low-zero, high-zero], series=history.points(key, low, high, zero, selected),
+                changes=changes, byFlow=by_flow)
 
 
-def compare(history, keys, index=0):
+def compare(history, keys, index=0, flow=None, full=False):
     require(2 <= len(keys) <= 30 and len(set(keys)) == len(keys), '서로 다른 기록을 선택하세요.')
     anchors = [interventions(history, key) for key in keys]
     common = [sig for sig in anchors[0][1] if all(sig in group for _, group in anchors)]
     require(index == 0 or 0 < index < len(common), '장애를 선택하세요.')
-    runs = [measure(history, key, group[common[index]] if common else None, entries)
+    runs = [measure(history, key, group[common[index]] if common else None, entries, flow, full)
             for key, (entries, group) in zip(keys, anchors)]
-    spread = {}
+    common_ids = [f['id'] for f in flows(runs[0]['scenario'])
+                  if all(f['id'] in {item['id'] for item in flows(r['scenario'])} for r in runs)]
+    require(not flow or flow in common_ids, 'Unknown flow')
+    by_flow = {fid: spread([dict(r['byFlow'].get(fid, r), mode=r['mode'], status=r['status']) for r in runs])
+               for fid in common_ids} if any(r['byFlow'] for r in runs) else {}
+    return dict(runs=runs, faults=[anchors[0][1][sig]['fault'] for sig in common], spread=spread(runs),
+                flowSpread=by_flow, flow=flow)
+
+
+def spread(runs):
+    result = {}
     for mode in dict.fromkeys(r['mode'] for r in runs):
         series = [r for r in runs if r['mode'] == mode and r['status'] == 'finished']
         metrics = {}
@@ -176,5 +220,5 @@ def compare(history, keys, index=0):
             values = [r[name] for r in series if r.get(name) is not None]
             if values:
                 metrics[name] = dict(median=rule.statistic(values), low=min(values), high=max(values), n=len(values))
-        spread[mode] = metrics
-    return dict(runs=runs, faults=[anchors[0][1][sig]['fault'] for sig in common], spread=spread)
+        result[mode] = metrics
+    return result
