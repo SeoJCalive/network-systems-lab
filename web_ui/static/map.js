@@ -1,4 +1,4 @@
-import { edge } from './trace.js';
+import { edge, affects } from './trace.js';
 import { states, faultText } from './copy.js';
 
 export function topology(root, s, clear) {
@@ -16,7 +16,6 @@ export function topology(root, s, clear) {
     const pick = box.querySelector('.pick');
     pick.dataset.id = id;
     const fault = box.querySelector('.fault');
-    fault.lastChild.onclick = () => clear(id);
     root.append(box);
     const entry = { id, box, pick, fault, text: pick.firstChild, info: pick.lastChild };
     items.push(entry);
@@ -59,16 +58,18 @@ export function topology(root, s, clear) {
   }
   position();
 
-  function draw(frame, selection, faults, error) {
-    const path = frame?.nodes.get(s.source).path || [];
-    const route = new Set(path.slice(1).map((n, i) => edge(path[i], n)));
+  function draw(frame, selection, faults, error, trace, canClear) {
+    const source = frame?.nodes.get(s.source);
+    const path = source?.status === 'running' ? source.path : [];
+    const route = trace ? trace.links : new Set(path.slice(1).map((n, i) => edge(path[i], n)));
     for (const { id, pick, text, info, line, link, fault } of items) {
-      const f = faults.find((a) => a.target === id);
+      const f = faults.find((a) => affects(a, id));
       pick.setAttribute('aria-pressed', id === selection);
       if (link) {
         const open = frame?.connections.has(id);
         line.classList.toggle('offline', !!frame && !open);
         line.classList.toggle('emphasis', route.has(id));
+        line.classList.toggle('traced', !!trace && route.has(id));
         text.textContent = `${link.ms} ms`;
         info.textContent = frame ? (open ? 'TCP 연결됨' : 'TCP 미연결') : '';
         pick.setAttribute('aria-label', `${link.a} – ${link.b} · ${text.textContent} ${info.textContent}`);
@@ -82,7 +83,10 @@ export function topology(root, s, clear) {
       }
       fault.hidden = !f;
       if (f) {
-        fault.firstChild.textContent = `${faultText(f)} · ${f.applied ? '적용됨' : '적용 중'}`;
+        fault.firstChild.textContent = `${faultText(f)} · ${f.start != null ? '적용됨' : '적용 중'}`;
+        fault.lastChild.hidden = f.duration != null || f.type === 'partition';
+        fault.lastChild.disabled = !canClear;
+        fault.lastChild.onclick = () => clear(f.target);
         fault.lastChild.setAttribute('aria-label', `${id} 장애 해제`);
       }
     }

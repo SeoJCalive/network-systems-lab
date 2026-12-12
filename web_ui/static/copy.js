@@ -5,8 +5,13 @@ export const states = {
 
 export const kinds = {
   pause: '일시 정지', down: '강제 종료', cut: '단절', latency: '지연 추가',
-  loss: '손실', congestion: '혼잡',
+  loss: '손실', congestion: '혼잡', partition: '망 분할',
 };
+
+export const seconds = (t) => (t / 1000).toFixed(3);
+export const pathText = (path) => path.join(' → ') || '경로 없음';
+export const packetButton = (id) => `<button class="packet-id" data-packet="${id}">#${id}</button>`;
+export const targetText = (target) => Array.isArray(target) ? target.join(', ') : target.replace(':', ' – ');
 
 export function faultText(f) {
   const value = f.value ? ` ${f.value}${f.type === 'loss' ? '%' : ' ms'}` : '';

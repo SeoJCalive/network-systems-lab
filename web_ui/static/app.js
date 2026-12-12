@@ -1,5 +1,7 @@
-import { states, kinds, faultText } from './copy.js';
-import { edge, observe } from './trace.js';
+import { states, kinds, faultText, pathText, targetText, seconds } from './copy.js';
+import { edge, observe, atTime, packetTrace, activeFaults, affects } from './trace.js';
+import { nodeDetails, linkDetails } from './inspector.js';
+import { timeline, eventList } from './timeline.js';
 import { topology } from './map.js';
 
 const $ = (id) => document.getElementById(id);
@@ -8,12 +10,52 @@ const undo = [];
 let presets, s, mode, map, frame, selected, tool, first, drag;
 const validName = /^[a-zA-Z가-힣][a-zA-Z가-힣0-9_-]{0,9}$/;
 let busy = false, pending, timer, request = 0;
-const locked = () => busy || !!pending;
-const live = () => busy && frame?.summary.status === 'running';
+let past, packetId, eventLimit = 80;
+const partition = ':partition:';
+const locked = () => busy || !!pending || !!past;
+const live = () => !past && busy && frame?.summary.status === 'running';
 const linkId = (l) => edge(l.a, l.b);
 const node = (id) => s.nodes.find((n) => n.id === id);
 const link = (id) => s.links.find((l) => linkId(l) === id);
-const pathText = (path) => path.join(' → ') || '경로 없음';
+function tab(history) {
+  document.querySelector('main').classList.toggle('history-tab', history);
+  $('detailsTab').setAttribute('aria-pressed', !history);
+  $('historyTab').setAttribute('aria-pressed', history);
+}
+$('detailsTab').onclick = () => tab(false);
+$('historyTab').onclick = () => tab(true);
+$('partition').onclick = () => select(partition);
+$('return').onclick = () => {
+  past = null;
+  $('eventList').scrollTop = 0;
+  if (frame.summary.repeat) {
+    $('delivery').value = 'repeat';
+    $('interval').value = frame.summary.repeat;
+  }
+  if (!busy && selected === partition) select();
+  else render();
+};
+function scrub(t) {
+  if (pending || !frame) return;
+  const horizon = past?.horizon ?? frame.summary.elapsed;
+  past = atTime(frame, Math.min(horizon, t));
+  past.horizon = horizon;
+  $('eventList').scrollTop = 0;
+  tool = first = null;
+  render();
+}
+$('scrub').oninput = (e) => scrub(+e.target.value);
+$('untrace').onclick = () => { packetId = null; render(); };
+document.querySelector('main').addEventListener('click', (e) => {
+  const button = e.target.closest('button');
+  if (!button) return;
+  if (button.dataset.packet) {
+    packetId = +button.dataset.packet;
+    tab(true);
+    render();
+  } else if (button.dataset.time) scrub(+button.dataset.time);
+  else if (button.id === 'older') { eventLimit += 80; render(); }
+});
 
 function notice(message = '') {
   $('notice').textContent = message;
@@ -27,7 +69,7 @@ function saveLayout() {
 
 function remember() {
   saveLayout();
-  frame = null;
+  packetId = frame = null;
   notice();
 }
 
@@ -50,19 +92,26 @@ function rebuild(id) {
 }
 
 function select(id) {
+  tab(false);
   selected = id;
+  document.querySelector('aside').scrollTop = 0;
   first = tool = null;
   $('settings').hidden = !!id;
   $('detail').hidden = !id;
   if (id) {
     const n = node(id), l = link(id);
-    $('target').textContent = n ? `노드 ${id}` : `링크 ${l.a} – ${l.b}`;
+    const group = id === partition;
+    $('target').textContent = group ? kinds.partition : n ? `노드 ${id}` : `링크 ${l.a} – ${l.b}`;
+    $('group').hidden = !group;
+    if (group) $('group').innerHTML = s.nodes.map((point) =>
+      `<label><input type="checkbox" value="${point.id}">${point.id}</label>`).join('');
+    $('when').value = 'now';
     $('nameField').hidden = !n;
     $('delayField').hidden = !l;
     $('name').value = n?.id || '';
     $('delay').value = l?.ms || '';
     $('remove').textContent = n ? '노드 삭제' : '링크 삭제';
-    const choices = n ? ['pause', 'down'] : ['cut', 'latency', 'loss', 'congestion'];
+    const choices = group ? ['partition'] : n ? ['pause', 'down'] : ['cut', 'latency', 'loss', 'congestion'];
     $('type').replaceChildren(...choices.map((k) => new Option(kinds[k], k)));
     parameters();
   }
@@ -95,7 +144,7 @@ $('example').onchange = () => {
 };
 $('undo').onclick = () => {
   const prev = undo.pop();
-  frame = null;
+  packetId = frame = null;
   load(prev.scenario, prev.mode);
 };
 $('back').onclick = () => select();
@@ -164,7 +213,7 @@ function position(e) {
   };
 }
 graph.onclick = (e) => {
-  if (pending || e.target.closest('.fault')) return;
+  if (pending || e.target.closest('.fault') || (drag?.moved && e.detail)) return;
   const id = e.target.closest('[data-id]')?.dataset.id;
   if ((tool === 'add' || !s.nodes.length) && !id) {
     let i = 1;
@@ -195,7 +244,7 @@ graph.onpointerdown = (e) => {
   pick.setPointerCapture(e.pointerId);
 };
 graph.onpointermove = (e) => {
-  if (drag?.pointer !== e.pointerId) return;
+  if (drag?.pointer !== e.pointerId || !e.buttons) return;
   if (!drag.moved) {
     if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 4) return;
     saveLayout();
@@ -204,7 +253,12 @@ graph.onpointermove = (e) => {
   Object.assign(drag.point, position(e));
   map.position();
 };
-graph.onlostpointercapture = (e) => { if (drag?.pointer === e.pointerId) drag = null; };
+graph.onlostpointercapture = (e) => {
+  if (drag?.pointer !== e.pointerId) return;
+  const finished = drag;
+  // A pointer click follows release. Moving a node must not reset the inspector.
+  setTimeout(() => { if (drag === finished) drag = null; }, 0);
+};
 
 function parameters() {
   const kind = $('type').value;
@@ -218,14 +272,24 @@ function parameters() {
   $('ackOnly').checked = false;
 }
 $('type').onchange = () => { parameters(); render(); };
-$('value').oninput = render;
+$('when').onchange = () => {
+  $('at').value = Math.ceil(frame.summary.elapsed / 1000) + 5;
+  render();
+};
+$('value').oninput = $('at').oninput = $('duration').oninput = $('group').onchange = render;
+const groupMembers = () => [...$('group').querySelectorAll(':checked')].map((c) => c.value);
+const millis = (id) => Math.round(+$(id).value * 1000);
 $('inject').onclick = () => {
-  const fault = { target: selected, type: $('type').value };
+  const fault = { target: selected === partition ? groupMembers() : selected, type: $('type').value };
+  if ($('when').value === 'plan') Object.assign(fault, { at: millis('at'), duration: millis('duration') });
   if (!$('valueField').hidden) fault.value = +$('value').value;
   if (fault.type === 'loss') fault.ackOnly = $('ackOnly').checked;
   command('fault', { fault });
 };
-$('clear').onclick = () => command('clear', { target: selected });
+$('active').onclick = (e) => {
+  const fault = frame.faults.get(+e.target.dataset.clear);
+  if (fault) command('clear', { target: fault.target });
+};
 $('run').onclick = () => {
   if (busy) return command('stop');
   select(selected);
@@ -239,19 +303,67 @@ $('send').onclick = () => {
     : delivery === 'batch' ? { count: +$('amount').value } : {});
 };
 
+function update(id, html) {
+  // Preserve focused packet and clear buttons across unchanged polls.
+  const el = $(id);
+  if (el.innerHTML !== html) el.innerHTML = html;
+}
+
+function inspect(view, faults) {
+  const group = selected === partition;
+  const relevant = faults.filter((f) => group ? f.type === 'partition' : affects(f, selected));
+  update('observation', group ? '분리할 노드' : node(selected) ? nodeDetails(view, selected)
+    : linkDetails(view, selected, link(selected), relevant));
+  update('active', relevant.map((f) => {
+    const target = f.type === 'partition' ? targetText(f.target) + ' · ' : '';
+    const state = f.start == null ? '적용 중' : '적용됨';
+    const clear = f.type === 'down' ? '해제 · 재시작' : f.type === 'pause' ? '해제 · 재개' : '해제';
+    return `<p><b>${target}${faultText(f)} · ${state}</b>${f.duration ? `${seconds(f.at + f.duration)}초까지`
+      : `<button data-clear="${f.fid}"${live() && !pending ? '' : ' disabled'}>${clear}</button>`}</p>`;
+  }).join(''));
+  const schedule = $('when').value === 'plan';
+  $('apply').hidden = !!past || (!group && relevant.some((f) => !f.duration && f.target === selected));
+  $('apply').disabled = !live() || !!pending;
+  $('schedule').hidden = !schedule;
+  $('inject').textContent = schedule ? '장애 예약' : '지금 적용';
+  let invalid = '';
+  if (!$('apply').hidden) {
+    if (group && (!groupMembers().length || groupMembers().length === s.nodes.length)) invalid = '전체 중 일부 노드를 선택하세요.';
+    else if (!$('valueField').hidden && !$('value').validity.valid) invalid = `1~${$('value').max} 사이의 정수를 입력하세요.`;
+    else if (schedule && (!$('at').validity.valid || millis('at') <= view.summary.elapsed)) invalid = '시작 시각은 현재보다 나중으로 정하세요.';
+    else if (schedule && !$('duration').validity.valid) invalid = '기간은 0.001초 이상입니다.';
+  }
+  $('inject').disabled = !!invalid;
+  return invalid;
+}
+
 function render() {
-  const r = frame?.summary;
+  const view = past || frame;
+  const r = view?.summary;
   const frozen = locked();
-  const running = busy ? frame : null;
+  const running = busy || past ? view : null;
   const start = pending?.path === 'start';
-  const error = frame?.error;
-  const faults = running ? [...r.faults] : [];
-  if (pending?.fault) faults.push(pending.fault);
-  map.draw(running, first || selected, faults, error);
+  const error = view?.error;
+  const faults = running ? activeFaults(view) : [];
+  const trace = view && packetId ? packetTrace(view, packetId) : null;
+  map.draw(running, first || selected, faults, error, trace, live() && !pending);
+  $('highlight').textContent = trace ? `#${trace.id} · 통과한 링크 ${trace.links.size}` : '';
+  $('history').hidden = $('tabs').hidden = !frame;
+  $('partition').hidden = !running;
+  $('partition').disabled = !live() || !!pending;
+  $('return').hidden = !past;
+  $('return').textContent = busy ? '실시간으로' : '편집으로';
+  document.querySelector('main').classList.toggle('observing', !!running);
+  if (view) {
+    timeline(frame, past?.summary.elapsed, past?.horizon);
+    eventList(view, trace, eventLimit);
+    $('scrub').disabled = !!pending;
+  }
   $('status').textContent = start ? states.starting : pending?.path === 'stop' ? '중지 중'
     : error ? `${error.node} ${error.startup ? '기동 실패' : '실행 오류'}` : states[r?.status] || '실행 전';
   $('run').textContent = busy ? '중지' : '실행';
-  $('run').disabled = !!pending || (!busy && !!validation());
+  if (past) $('status').textContent = `다시 보기 ${seconds(r.elapsed)}초`;
+  $('run').disabled = !!past || !!pending || (!busy && !!validation());
   for (const key of ['new', 'example', 'timeout', 'mode']) $(key).disabled = frozen;
   $('source').disabled = $('sink').disabled = frozen || s.nodes.length < 2;
   $('add').disabled = frozen || s.nodes.length >= 20;
@@ -261,7 +373,8 @@ function render() {
   graph.dataset.tool = tool || '';
   $('counts').textContent = `노드 ${s.nodes.length} · 링크 ${s.links.length}`;
   $('hint').textContent = start ? '노드를 기동하고 TCP 연결을 확인합니다.'
-    : frozen ? '노드나 링크를 선택하면 장애를 적용할 수 있습니다.'
+    : past ? (busy ? '다시 보는 동안에도 망은 계속 실행됩니다.' : '다시 보기')
+    : frozen ? '노드를 끌어 옮기거나, 노드와 링크를 눌러 내부 상태를 확인하세요.'
     : tool === 'add' || !s.nodes.length ? '빈 곳을 눌러 노드를 놓으세요.'
     : tool === 'connect' ? (first ? `${first}에 연결할 노드를 선택하세요.` : '연결할 두 노드를 차례로 선택하세요.')
     : selected ? '빈 곳을 누르면 망 설정으로 돌아갑니다.'
@@ -269,37 +382,23 @@ function render() {
   $('edit').hidden = frozen;
   $('inspect').hidden = !running;
   let invalid = frozen ? '' : validation();
-  if (running && selected) {
-    const n = frame.nodes.get(selected);
-    $('observation').textContent = n ? `${states[n.status]}${n.pid ? ` · PID ${n.pid} · 127.0.0.1:${n.port}` : ''}`
-      : `${link(selected).ms} ms · TCP ${frame.connections.has(selected) ? '연결됨' : '미연결'}`;
-    const fault = faults.find((f) => f.target === selected);
-    $('apply').hidden = !!fault;
-    $('active').hidden = !fault;
-    if (fault) {
-      $('fault').textContent = `${faultText(fault)} · ${fault.applied ? '적용됨' : '적용 중'}`;
-      $('clear').disabled = !!pending;
-      $('clear').textContent = fault.type === 'down' ? '해제 · 재시작' : fault.type === 'pause' ? '해제 · 재개' : '해제';
-    } else {
-      if (!$('valueField').hidden && !$('value').validity.valid) invalid = `1~${$('value').max} 사이의 정수를 입력하세요.`;
-      $('inject').disabled = !live() || !!pending || !!invalid;
-    }
-  }
+  if (running && selected) invalid = inspect(view, faults);
   $('validation').textContent = invalid;
   const src = running?.nodes.get(s.source);
   $('route').textContent = error ? (error.startup ? '기동 실패' : '실행 오류')
-    : live() ? (src.status === 'running' ? pathText(src.path) : `출발 노드 ${states[src.status]}`)
+    : live() || past ? (src.status === 'running' ? pathText(src.path) : `출발 노드 ${states[src.status]}`)
     : frozen ? '확인 중' : '실행 후 표시';
   $('pair').textContent = `${s.source || '—'} → ${s.sink || '—'}`;
   $('batch').hidden = $('delivery').value !== 'batch';
   $('repeat').hidden = $('delivery').value !== 'repeat';
   const repeat = !!r?.repeat;
-  $('delivery').disabled = $('interval').disabled = repeat;
+  $('delivery').disabled = $('interval').disabled = $('amount').disabled = repeat || !!past;
   $('send').textContent = repeat ? '반복 중단' : '보내기';
   const badAmount = (!$('batch').hidden && !$('amount').validity.valid) || (!$('repeat').hidden && !$('interval').validity.valid);
   $('send').disabled = !live() || !!pending || (!repeat && (src.status !== 'running' || badAmount));
-  $('totals').textContent = `보냄 ${r?.send || 0}　도착 ${r?.deliver || 0}　재전송 ${r?.retry || 0}`;
-  $('packet').textContent = badAmount ? ($('batch').hidden ? '간격: 100~10,000 ms' : '묶음: 2~20건') : frame?.packet || '';
+  const counts = view?.counts;
+  $('totals').textContent = `보냄 ${counts?.send || 0}　도착 ${counts?.deliver || 0}　재전송 ${counts?.retry || 0}`;
+  $('packet').textContent = !past && badAmount ? ($('batch').hidden ? '간격: 100~10,000 ms' : '묶음: 2~20건') : view?.packet || '';
 }
 
 async function api(path, body) {
@@ -312,7 +411,7 @@ async function api(path, body) {
 }
 
 async function command(path, body = {}) {
-  if (pending) return;
+  if (pending || past) return;
   clearTimeout(timer);
   request++;
   pending = { path, ...body };
@@ -321,6 +420,7 @@ async function command(path, body = {}) {
   try {
     const result = await api(path, { key: frame?.summary.key, ...body });
     if (path === 'start') pending.key = result.key;
+    if (body.fault?.duration) $('when').value = 'now';
   } catch (e) {
     notice(e.message);
   }
@@ -341,24 +441,33 @@ async function poll(initial = false) {
     if (initial && !busy) load(presets.triangle);
     const started = batch && pending?.key === batch.summary.key;
     if (batch && (busy || started || !changed)) {
-      const redraw = changed || pending || batch.events.length || batch.summary.faults.length ||
-        frame.summary.faults.length || frame.summary.status !== batch.summary.status ||
-        frame.summary.repeat !== batch.summary.repeat;
+      const redraw = changed || pending || batch.events.length || frame.summary.status !== batch.summary.status ||
+        frame.summary.repeat !== batch.summary.repeat || $('when').value === 'plan';
+      if (changed) {
+        past = packetId = null;
+        eventLimit = 80;
+      }
       frame = observe(frame, batch);
       if (changed && !started) load(batch.scenario, batch.summary.mode);
-      if (!redraw && busy) {
+      if (frame.index < batch.count) {
+        timer = setTimeout(poll, 0);
+        return;
+      }
+      if ((!redraw || past) && busy) {
+        if (!past) timeline(frame);
         timer = setTimeout(poll, 120);
         return;
       }
-      if (frame.summary.repeat) {
+      if (!past && frame.summary.repeat) {
         $('delivery').value = 'repeat';
         $('interval').value = frame.summary.repeat;
       }
     }
     pending = null;
-    render();
+    if (!busy && !past && selected === partition) select();
+    else render();
     document.querySelector('main').hidden = false;
-    if (busy) timer = setTimeout(poll, frame.index < batch.count ? 0 : 120);
+    if (busy) timer = setTimeout(poll, 120);
   } catch (e) {
     if (ticket !== request) return;
     console.error(e);

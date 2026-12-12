@@ -20,6 +20,7 @@
         </select>
       </div>
       <div class="row launch">
+        <button id="return" hidden>실시간으로</button>
         <output id="status">실행 전</output>
         <button id="run" disabled>실행</button>
       </div>
@@ -31,6 +32,8 @@
           <button id="add" aria-pressed="false">+ 노드</button>
           <button id="connect" aria-pressed="false">연결</button>
           <button id="undo">되돌리기</button>
+          <button id="partition" hidden>망 분할</button>
+          <strong id="highlight"></strong>
           <span id="counts"></span>
         </div>
         <div class="canvas">
@@ -38,6 +41,10 @@
         </div>
         <div id="hint" role="status"></div>
       </section>
+      <div class="row tabs" hidden id="tabs">
+        <button id="detailsTab" aria-pressed="true">상세</button>
+        <button id="historyTab" aria-pressed="false">시간축 · 이벤트</button>
+      </div>
       <aside>
         <section id="settings">
           <h2>망 설정</h2>
@@ -64,24 +71,29 @@
             <button id="remove"></button>
           </div>
           <div id="inspect" hidden>
-            <p id="observation"></p>
-            <div id="apply">
-              <label>장애 <select id="type"></select></label>
+            <div id="observation"></div>
+            <div id="active"></div>
+            <fieldset id="apply">
+              <div id="group" hidden></div>
+              <div class="row fault-controls">
+                <select id="type" aria-label="장애"></select>
+                <select id="when" aria-label="적용 시점"><option value="now">즉시</option><option value="plan">예약</option></select>
+                <button id="inject">지금 적용</button>
+              </div>
               <label id="valueField"><span id="parameter"></span>
                 <span><input id="value" type="number" min="1" required /> <span id="unit"></span></span>
               </label>
               <label id="ackField"><input type="checkbox" id="ackOnly" /> ACK만 손실</label>
-              <button id="inject">지금 적용</button>
-            </div>
-            <div id="active" hidden>
-              <p id="fault" role="status"></p>
-              <button id="clear">해제</button>
-            </div>
+              <div id="schedule" class="row" hidden>
+                <label>시작 <input id="at" type="number" min="0" step="0.001" required />초</label>
+                <label>기간 <input id="duration" type="number" min="0.001" step="0.001" value="3" required />초</label>
+              </div>
+            </fieldset>
           </div>
         </section>
         <div id="validation" role="alert"></div>
         <section class="route">
-          <h2>현재 경로</h2>
+          <h2>출발지 경로</h2>
           <output id="route"></output>
         </section>
       </aside>
@@ -102,6 +114,23 @@
           <span id="totals"></span>
           <output id="packet"></output>
         </div>
+      </section>
+      <section id="history" hidden>
+        <section class="timeline" aria-label="시간축">
+          <div class="row"><h2>시간축</h2><strong id="clock"></strong><span>점선 예약　실선 적용</span></div>
+          <div id="plot">
+            <div id="bands"></div>
+            <div id="latency"></div>
+            <div id="cursor"></div>
+            <input id="scrub" type="range" min="0" step="1" aria-label="관측 시각" />
+            <div id="ticks"></div>
+          </div>
+          <div id="scheduleList"></div>
+        </section>
+        <section class="events" aria-label="이벤트">
+          <div class="row"><h2 id="eventTitle">이벤트</h2><button id="untrace" hidden>전체 이벤트</button></div>
+          <div id="eventList"></div>
+        </section>
       </section>
     </main>
   </body>
