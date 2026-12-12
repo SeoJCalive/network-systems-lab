@@ -2,7 +2,7 @@ import { catalog, configure, modes, states, kinds, faultText, pathText, targetTe
 import { edge, observe, packetTrace, activeFaults, affects } from './trace.js';
 import { review, download } from './review.js';
 import { nodeDetails, linkDetails, nodeBrief, linkBrief } from './inspector.js';
-import { timeline, eventList, controls, windowQuery } from './timeline.js';
+import { timeline, eventList, controls, windowQuery, overview, journey } from './timeline.js';
 import { topology, arrange } from './map.js';
 
 const $ = (id) => document.getElementById(id);
@@ -12,6 +12,7 @@ let presets, examples, s, mode, map, frame, selected, tool, first, drag;
 const validName = /^[a-zA-Z가-힣][a-zA-Z가-힣0-9_-]{0,9}$/;
 let busy = false, pending, timer, request = 0;
 let past, packetId, eventLimit = 80;
+let trace, hop = 0;
 const partition = ':partition:';
 let archive, workspace, draft, group, batchId, progress, cursor;
 let scope = '', editing = 'F1';
@@ -129,17 +130,43 @@ function scrub(t) {
   poll();
 }
 controls(scrub, () => poll(), copy);
-$('untrace').onclick = () => { packetId = null; poll(); };
+$('moment').oninput = e => {
+  const time = +e.target.value;
+  if (trace) hop = Math.max(0,trace.steps.findLastIndex(e => e.t <= time));
+  scrub(time);
+};
+$('logs').onclick = () => {
+  const open = $('logPanel').hidden;
+  $('logPanel').hidden = !open;
+  $('logs').setAttribute('aria-expanded', open);
+  $('logs').textContent = open ? '접기 ▴' : '시간축 · 전체 사건 ›';
+  if (open) $('logPanel').scrollIntoView({block:'nearest'});
+};
+$('untrace').onclick = () => {
+  packetId = trace = null;
+  if ($('logPanel').hidden) $('logs').click();
+  poll();
+};
+function goHop(i) {
+  if (!trace?.steps[i]) return;
+  hop = i;
+  scrub(trace.steps[i].t);
+}
+$('previousHop').onclick = () => goHop(hop-1);
+$('nextHop').onclick = () => goHop(hop+1);
 document.querySelector('main').addEventListener('click', (e) => {
   const button = e.target.closest('button');
   if (!button) return;
-  if (button.dataset.packet) {
+  if (button.dataset.hop != null) return goHop(+button.dataset.hop);
+  if (button.dataset.packet && !batchId && !pending) {
     if (button.dataset.flow) {
       scope = button.dataset.flow;
       syncFlows();
     }
-    packetId = +button.dataset.packet;
     select();
+    trace = null;
+    packetId = +button.dataset.packet;
+    window.scrollTo(0,0);
     poll();
   } else if (button.dataset.scope) focusFlow(button.dataset.scope);
   else if (button.dataset.time) scrub(+button.dataset.time);
@@ -425,6 +452,10 @@ graph.onwheel = e => {
 graph.onclick = (e) => {
   if (pending || e.target.closest('.fault') || (drag?.moved && e.detail)) return;
   const id = e.target.closest('[data-id]')?.dataset.id;
+  if (trace) {
+    goHop(trace.steps.findIndex(e => e.node === id));
+    return;
+  }
   if (selected === partition && node(id)) {
     const input = $('group').querySelector(`[value="${id}"]`);
     input.checked = !input.checked;
@@ -597,12 +628,16 @@ function render() {
   const start = pending?.path === 'start';
   const error = view?.error;
   const faults = running ? activeFaults(view) : [];
-  const trace = view && packetId ? packetTrace(view, packetId) : null;
+  if (!packetId) trace = null;
+  main.classList.toggle('tracing', !!trace);
+  $('journey').hidden = $('traceTitle').hidden = $('hopNote').hidden = !trace;
   panel.hidden = !selected && (!settingsOpen || frozen);
   main.classList.toggle('docked', !panel.hidden && (!running || expanded || applying || s.nodes.length >= 10));
   main.classList.toggle('editing', !frozen);
   $('near').hidden = !selected || selected === partition;
-  map.draw(running, selected === partition ? groupMembers() : first || selected, faults, error, trace, live() && !pending);
+  const focus = trace ? trace.steps[hop]?.node : selected === partition ? groupMembers() : first || selected;
+  map.draw(running, focus, faults, error, trace, live() && !pending);
+  if (trace) journey(trace,hop);
   const choice = graph.querySelector('.node .pick[aria-pressed=true],.link .pick[aria-pressed=true]');
   if (choice && !main.classList.contains('docked')) {
     const item = choice.parentElement;
@@ -617,6 +652,8 @@ function render() {
   $('return').textContent = archive ? '작업대로' : busy ? '실시간으로' : '편집으로';
   document.querySelector('main').classList.toggle('observing', !!running);
   if (view) {
+    overview(view, past?.horizon ?? frame.summary.elapsed, view.at, trace);
+    $('moment').disabled = !!pending || !!batchId;
     timeline(frame, past?.summary.elapsed, past?.horizon, view.arrivals);
     eventList(view, trace, eventLimit);
     $('scrub').disabled = !!pending || !!batchId;
@@ -625,7 +662,7 @@ function render() {
     : error ? `${error.node} ${error.startup ? '기동 실패' : '실행 오류'}` : states[r?.status] || '실행 전';
   if (live() && !pending) $('status').textContent = `● 실행 중　${seconds(r.elapsed)}초`;
   $('run').textContent = busy ? '실행 중지' : '실행';
-  if (past) $('status').textContent = `${archive ? '읽기 전용' : '다시 보기'} · ${seconds(r.elapsed)}초`;
+  if (past) $('status').textContent = `${archive ? '기록' : '다시 보기'} · 읽기 전용`;
   if (draft) {
     $('status').textContent = '실행 중 · 초안';
     $('run').textContent = '중지 후 새로 실행';
@@ -848,6 +885,9 @@ function openRecord(key, at, packet, selectedFlow) {
   cursor = at;
   frame = past = null;
   packetId = packet;
+  trace = null;
+  selected = null;
+  notice('기록을 불러오는 중…');
   eventLimit = 80;
   poll();
 }
@@ -921,6 +961,21 @@ async function poll(initial = false) {
     windowQuery(query, archive || frame?.summary.key);
     if (packetId) query.set('packet', packetId);
     if (scope && s?.flows && frame && !initial) query.set('flow', scope);
+    // Keep the entire packet log even when the map moves to an earlier receipt.
+    if (packetId && frame && (!trace || busy)) {
+      const snapshot = await api('view?' + query);
+      if (ticket !== request) return;
+      const next = observe(snapshot.view);
+      if (!trace) {
+        hop = 0;
+        map.fit();
+        if (!$('logPanel').hidden) $('logs').click();
+        cursor = next.log.find(e => e.kind === 'send')?.t ?? next.log[0]?.t ?? next.at;
+      }
+      frame = next;
+      trace = packetTrace(next,packetId);
+      busy = !archive && snapshot.busy;
+    }
     if (cursor != null && frame && !busy) {
       query.set('key', frame.summary.key);
       query.set('at', cursor);
@@ -929,6 +984,7 @@ async function poll(initial = false) {
       past = observe(result.view);
       past.summary = { ...past.summary, elapsed: past.at, status: 'replay', repeat: null };
       past.horizon = frame.summary.elapsed;
+      if ($('notice').textContent === '기록을 불러오는 중…') notice();
       render();
       return;
     }
@@ -940,7 +996,7 @@ async function poll(initial = false) {
     group = state.group;
     batchId = busy && state.batch;
     pending = null;
-    if ($('notice').textContent === '서버와 연결이 끊어졌습니다.') notice();
+    if (['서버와 연결이 끊어졌습니다.','기록을 불러오는 중…'].includes($('notice').textContent)) notice();
     if (initial && !busy) load(savedDraft?.scenario || presets.triangle, savedDraft?.mode);
     else if (wasBatch && !busy) {
       frame = past = packetId = cursor = null;
@@ -956,6 +1012,7 @@ async function poll(initial = false) {
         if (archive || initial || batchId || !s) load(frame.scenario, frame.summary.mode);
         if (batchId) cursor = null;
         if (archive) cursor ??= Math.max(0, frame.summary.elapsed - 1);
+        if (archive && packetId) return poll();
         if (scope && s.flows && !query.has('flow')) return poll();
       }
       if (cursor != null) {
@@ -963,7 +1020,7 @@ async function poll(initial = false) {
         query.set('at', cursor);
         const result = await api('view?' + query);
         if (ticket !== request) return;
-        const horizon = past?.horizon ?? frame.summary.elapsed;
+        const horizon = packetId ? frame.summary.elapsed : past?.horizon ?? frame.summary.elapsed;
         past = observe(result.view);
         past.summary = { ...past.summary, elapsed: past.at, status: 'replay', repeat: null };
         past.horizon = horizon;

@@ -48,6 +48,8 @@
         <div class="surface">
           <div class="canvas">
             <div id="graph" class="graph" aria-label="네트워크 망"></div>
+            <div class="row" id="traceTitle" hidden><h2></h2><span></span><button id="untrace">전체 패킷</button></div>
+            <div id="hopNote" hidden></div>
             <div class="row viewport">
               <button id="mapFit">전체 맞춤</button><button id="out" aria-label="축소">−</button><button id="in" aria-label="확대">+</button>
               <span id="hint" role="status"></span>
@@ -155,6 +157,13 @@
         <div id="plans"></div>
       </section>
       <section id="history" hidden>
+        <section id="journey" hidden>
+          <div class="row"><h2>홉별 기록</h2><span id="retriesNote"></span><button id="previousHop">‹ 이전 홉</button><button id="nextHop">다음 홉 ›</button></div>
+          <div id="steps"></div>
+        </section>
+        <div id="seek" class="row"><b>실행 시간</b><strong id="instant"></strong><div><div id="marks"></div><input type="range" id="moment" min="0" step="1" aria-label="지도 시각"><div id="scale"></div></div></div>
+        <div class="row" id="summaryLine"><b>최근 사건</b><div id="recent"></div><button id="logs" aria-expanded="false">시간축 · 전체 사건 ›</button></div>
+        <div id="logPanel" hidden>
         <section class="timeline" aria-label="시간축">
           <div class="row"><h2>시간축</h2><strong id="clock"></strong><span>점선 예약　실선 적용</span></div>
           <div class="row zoom">
@@ -173,9 +182,10 @@
           <div id="scheduleList"></div>
         </section>
         <section class="events" aria-label="이벤트">
-          <div class="row"><h2 id="eventTitle">이벤트</h2><button id="untrace" hidden>전체 이벤트</button></div>
+          <div class="row"><h2 id="eventTitle">사건</h2></div>
           <div id="eventList"></div>
         </section>
+        </div>
       </section>
     </main>
     <section id="review" hidden aria-labelledby="reviewTitle">

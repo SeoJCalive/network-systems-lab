@@ -37,14 +37,13 @@ function row(e, trace) {
 export function eventList(view, trace, limit) {
   const events = trace ? trace.hops : view.log;
   const list = $('eventList');
-  const title = trace ? `${trace.flow || ''} #${trace.id} 추적` : `${view.flow || '전체'} 이벤트`;
+  const title = trace ? `${trace.flow || ''} #${trace.id} 추적` : `${view.flow || '전체'} 사건`;
   const changed = $('eventTitle').textContent !== title;
   if (!changed && !trace && list.scrollTop && list.dataset.limit === String(limit) &&
       view.summary.status === 'running' && list.dataset.key === view.summary.key) return;
   list.dataset.key = view.summary.key;
   list.dataset.limit = limit;
   $('eventTitle').textContent = title;
-  $('untrace').hidden = !trace;
   list.classList.toggle('tracing', !!trace);
   let html;
   if (trace) {
@@ -53,8 +52,51 @@ export function eventList(view, trace, limit) {
     html = events.slice(-limit).reverse().map((e) => row(e, false)).join('');
     if (events.length > limit) html += '<button id="older">이전 이벤트</button>';
   }
+  html ||= '아직 기록된 사건이 없습니다.';
   if (list.innerHTML !== html) list.innerHTML = html;
   if (changed) list.scrollTop = 0;
+}
+
+export function overview(view, horizon, time, trace) {
+  const slider = $('moment');
+  slider.max = Math.max(1,horizon);
+  slider.value = time;
+  $('instant').textContent = `${seconds(time)}초`;
+  $('seek').firstChild.textContent = trace ? '선택 시점' : '실행 시간';
+  $('scale').innerHTML = [0,.25,.5,.75,1].map(p => `<span>${+(p*horizon/1000).toFixed(2)}초</span>`).join('');
+  const events = (trace ? trace.steps : view.log).filter(e => trace || ['deliver','route','applied','restore','pause','exit','send','drop'].includes(e.kind));
+  $('marks').innerHTML = events.slice(-40).map(e => `<i style="left:${e.t*100/slider.max}%"></i>`).join('');
+  const recent = events.slice(-3).map(e => `<button data-time="${e.t}">${seconds(e.t)}초　${e.id ? '#'+e.id : e.fault ? targetText(e.fault.target) : e.node} ${e.kind === 'route' ? '경로 변경' : e.kind === 'deliver' ? '도착' : e.kind === 'drop' ? '버림' : labels[e.kind]}</button>`).join('');
+  if ($('recent').innerHTML !== recent) $('recent').innerHTML = recent || '아직 전송이나 경로 변경이 없습니다.';
+}
+
+export function journey(trace, index) {
+  const {steps,delivery,hops} = trace;
+  const stamp = e => e.occurred ?? e.t;
+  const current = steps[index];
+  $('traceTitle').querySelector('h2').textContent = `패킷 #${trace.id}`;
+  $('traceTitle').querySelector('span').textContent = `${trace.flow || ''}　${delivery ? `도착 · ${delivery.ms} ms` : '도착 기록 없음'}`;
+  $('previousHop').disabled = index <= 0;
+  $('nextHop').disabled = index >= steps.length-1;
+  $('retriesNote').textContent = `재전송 ${hops.filter(e => e.kind === 'retry').length}회`;
+  const at = (e,i) => e.kind === 'send' ? '출발' : e.kind === 'duplicate' ? '중복' : e.node === delivery?.node ? '도착' : '수신';
+  const html = steps.map((e,i) => `<button data-hop="${i}" aria-current="${index===i}"><i>${i}</i><b>${e.node}</b><span>${at(e,i)}</span>${seconds(stamp(e))}초${i && steps[i-1].node === e.peer && stamp(e)>=stamp(steps[i-1]) ? `<small>${stamp(e)-stamp(steps[i-1])} ms</small>` : ''}</button>`).join('');
+  const list = $('steps');
+  if (list.innerHTML !== html) {
+    list.innerHTML = html || '수신한 홉이 없습니다. 전체 사건에서 전송 상태를 확인하세요.';
+    const selected = list.querySelector('[aria-current=true]');
+    if (selected) {
+      list.scrollLeft = selected.offsetLeft + (selected.offsetWidth-list.clientWidth)/2;
+      list.scrollTop = selected.offsetTop + (selected.offsetHeight-list.clientHeight)/2;
+    }
+  }
+  $('hopNote').hidden = !current;
+  if (!current) return;
+  const pick = document.querySelector('#graph .node .pick[aria-pressed=true]').parentElement;
+  const note = $('hopNote');
+  note.style.left = `clamp(130px,${pick.offsetLeft + $('graph').offsetLeft}px,100% - 130px)`;
+  note.style.top = `${pick.offsetTop+$('graph').offsetTop + (pick.offsetTop<115 ? 67 : -130)}px`;
+  note.innerHTML = `<b>${index}홉　${current.node} ${at(current,index)}</b>${seconds(stamp(current))}초${steps[index+1] ? `　다음 기록 ${steps[index+1].node}` : ''}`;
 }
 
 function schedule(entry, clipped) {

@@ -22,7 +22,9 @@ export function packetTrace(frame, id) {
   for (const e of hops) {
     if (e.kind === 'receive' || e.kind === 'duplicate') links.add(edge(e.peer, e.node));
   }
-  return { id, flow:hops[0]?.flow, hops, links };
+  const steps = hops.filter(e => ['send','receive','duplicate'].includes(e.kind));
+  const delivery = hops.find(e => e.kind === 'deliver');
+  return { id, flow:hops[0]?.flow, hops, links, steps, delivery };
 }
 
 export function activeFaults(frame) {
