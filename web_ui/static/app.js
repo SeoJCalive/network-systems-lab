@@ -569,7 +569,7 @@ function render() {
   if (batchId && busy) $('status').textContent = `${progress} · ${$('mode').selectedOptions[0].text} · ${states[r?.status] || states.starting}`;
   $('run').disabled = !!past || !!pending || ((!busy || draft) && !!validation());
   $('run').hidden = !!archive;
-  $('records').disabled = !!pending || busy;
+  $('records').disabled = !!pending;
   $('draft').hidden = !busy || !!batchId || !!past;
   $('draft').disabled = !!pending;
   $('draft').textContent = draft ? '실행 화면으로' : '초안 편집';

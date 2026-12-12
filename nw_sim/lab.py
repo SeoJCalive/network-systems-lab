@@ -32,6 +32,8 @@ class Run:
         self.token = secrets.token_hex(24)
         self.processes = {}
         self.channels = {}
+        self.frames = []
+        self.flush_timer = None
         self.ports = {}
         self.paused = set()
         self.active = []
@@ -130,15 +132,16 @@ class Run:
                     recordingError=self.recording_error, reserved=sum(f['at'] + f['duration'] > self.elapsed
                         for f in self.scheduled), timing=1, **totals(self.events.state))
 
-    async def collect(self, name, reader):
+    def flush_frames(self):
+        if not self.frames:
+            return
+        self.flush_timer.cancel()
+        frames, self.frames = self.frames, []
         try:
-            tail = b''
-            while data := await reader.read(65536):
-                lines = (tail + data).split(b'\n')
-                tail = lines.pop()
-                # Commit the frames already received together, never hold a write lock over await.
-                with self.history.batch():
-                    for event in (e for line in lines for e in json.loads(line)):
+            # Batch across worker sockets, but never hold a SQLite transaction across await.
+            with self.history.batch():
+                for name, line in frames:
+                    for event in json.loads(line):
                         if event['kind'] == 'configured':
                             self.configured[name] = event['revision']
                             self.confirm_changes()
@@ -146,14 +149,28 @@ class Run:
                         if event['kind'] == 'ready':
                             self.ready.add(name)
                         self.log(name, **event)
-                if lines and self.recording_error is None:
-                    self.saved = self.events.last_time
-                if len(data) == 65536:
-                    await asyncio.sleep(0)  # Give slot deadlines a turn before another buffered block.
+            if self.recording_error is None:
+                self.saved = self.events.last_time
         except sqlite3.Error as exc:
             self.failed(exc)
+
+    async def collect(self, name, reader):
+        try:
+            tail = b''
+            while data := await reader.read(65536):
+                lines = (tail + data).split(b'\n')
+                tail = lines.pop()
+                if lines and not self.frames:
+                    self.flush_timer = asyncio.get_running_loop().call_later(.001, self.flush_frames)
+                self.frames.extend((name, line) for line in lines)
+                if len(self.frames) >= 64:
+                    self.flush_frames()
+                if len(data) == 65536:
+                    await asyncio.sleep(0)
         except ConnectionError:
             pass  # Killing a process with unread commands can reset its TCP socket.
+        finally:
+            self.flush_frames()  # Retire this generation only after its last notifications.
 
     async def spawn(self, name, listener):
         # Pass both descriptors rather than closing and racing to reclaim ephemeral ports.
@@ -421,6 +438,7 @@ class Run:
         return active + list(self.manual.values()), deadlines
 
     async def drain(self):
+        self.flush_frames()
         self.status = 'draining'
         self.clocks.clear()
         self.log('', 'drain')

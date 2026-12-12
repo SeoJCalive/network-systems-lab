@@ -1,3 +1,4 @@
+import asyncio
 import json
 import unittest
 from web_ui.server import API
@@ -113,6 +114,9 @@ class Storage(unittest.IsolatedAsyncioTestCase):
         h.finish(old.summary())
         api.lab.start(dict(triangle(), duration=None, limitMiB=1, faults=[]), 'ls')
         run, = api.lab.runs
+        while run.status == 'starting':
+            await asyncio.sleep(.01)
+        self.assertEqual(run.status, 'running')
         await api.request('/api/delete', {}, dict(keys=[old.key]))
         self.assertEqual([x['key'] for x in h.records()], [run.key])
         with self.assertRaises(ValueError):
@@ -123,7 +127,7 @@ class Storage(unittest.IsolatedAsyncioTestCase):
         await api.lab.task
         self.assertEqual(run.status, 'limit')
         self.assertLess(len(run.events), 10000)
-        self.assertEqual(h.view(run.key)['links']['A:S']['S']['DATA'], len(run.events))
+        self.assertEqual(h.view(run.key)['links']['A:S']['S']['DATA'], sum(e['kind']=='tx' for e in run.events))
         self.assertFalse(h.db.execute('SELECT 1 FROM events WHERE run=?', (old.key,)).fetchone())
 
 

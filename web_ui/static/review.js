@@ -168,6 +168,10 @@ export function review(api, open, copy, scope, focusFlow) {
         <div id="recordsList">${records.map((r, i) => (r.batch && records[i - 1]?.batch !== r.batch
           ? `<div class="group"><button data-batch="${r.batch}">세 방식 결과 보기</button></div>` : '') + record(r)).join('') || '아직 실행 기록이 없습니다.'}</div>
         <div class="row pages">${page ? '<button id="prev">이전</button>' : ''}${records.length === 50 ? '<button id="next">다음</button>' : ''}</div>`;
+      if (busy) {
+        for (const control of content.querySelectorAll('#saveRetention,#import,[data-open],[data-copy],[data-batch],[data-export]')) control.disabled = true;
+        for (const button of content.querySelectorAll('[data-delete]:disabled')) button.closest('.record').querySelector('input').disabled = true;
+      }
       select();
     } catch (e) { error(e); }
   }
@@ -178,7 +182,7 @@ export function review(api, open, copy, scope, focusFlow) {
     }
     $('choice').textContent = chosen.size ? `${chosen.size}개 선택` : '두 기록을 선택하면 비교할 수 있습니다.';
     $('removeRecords').disabled = !chosen.size;
-    $('compare').disabled = chosen.size !== 2;
+    $('compare').disabled = $('import').disabled || chosen.size !== 2;
 
   }
   async function compare(params, index = 0, selected = scope(), full = false) {
