@@ -137,8 +137,7 @@ class Run:
                 tail = lines.pop()
                 # Commit the frames already received together, never hold a write lock over await.
                 with self.history.batch():
-                    for line in lines:
-                        event = json.loads(line)
+                    for event in (e for line in lines for e in json.loads(line)):
                         if event['kind'] == 'configured':
                             self.configured[name] = event['revision']
                             self.confirm_changes()
@@ -484,7 +483,8 @@ class Run:
                     break
                 now = self.elapsed
                 finished = end is not None and now >= end
-                self.dispatch_due(sends, now, deadlines, finished)
+                with self.history.batch():
+                    self.dispatch_due(sends, now, deadlines, finished)
                 if finished:
                     break
                 # Absolute monotonic deadlines, with an independent process-health watchdog.

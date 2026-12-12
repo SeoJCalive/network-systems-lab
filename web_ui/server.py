@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from nw_sim.compare import compare, conditions
-from nw_sim.history import DEFAULT_DB
+from nw_sim.history import DEFAULT_DB, unpack
 from nw_sim.lab import LOCAL, Lab
 from nw_sim.scenario import PRESETS, MODES, examples, load, require, validate
 from nw_sim.faults import FAULTS
@@ -98,6 +98,9 @@ class API:
             live = current.summary() if current and key in (None, current.key) else None
             result = dict(busy=busy, group=lab.runs[0].key if current else None,
                           batch=current.batch if current else None, progress=[r.status for r in lab.runs])
+            if path == '/api/view' and busy and live and not param('at'):
+                # Immutable handoff. The reader only needs to replay rows committed after this sequence.
+                live['_snapshot'] = len(current.events), json.dumps(current.events.state)
             if path == '/api/history' and busy and live:
                 live['size'] = current.events.measure()
             if history.path == ':memory:':
@@ -119,7 +122,7 @@ class API:
             rows = history.db.execute('SELECT data FROM events WHERE run=? AND i>? AND i<=? ORDER BY i LIMIT 2000',
                                       (summary['key'], offset, count))
             batches.append(dict(summary=summary, scenario=scenario, count=count,
-                                events=[json.loads(data) for data, in rows]))
+                                events=[unpack(data) for data, in rows]))
         return dict(runs=batches, busy=busy)
 
     @staticmethod

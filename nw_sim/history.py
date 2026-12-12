@@ -161,6 +161,33 @@ def totals(state):
     return counts
 
 
+# v3 hot rows: omit repeated field names, never drop optional trace details.
+# Anything not matching the stored shape stays a JSON object (also the interchange format).
+COLUMNS = {kind: ('kind t node generation occurred id flow ' + extra).split() for kind, extra in {
+    'send': '', 'settled': '', 'pending': 'peer attempt peers', 'ack': 'peer hop',
+    'receive': 'peer hop', 'deliver': 'path ms', 'flight': 'peer frame hop wait service ms',
+    'tx': 'peer frame hop', 'served': 'peer frame hop', 'duplicate': 'peer hop',
+}.items()}
+COLUMNS.update(dispatch='kind t node generation id flow'.split(), slot='kind t node flow at count origin'.split(),
+               queue='kind t node generation occurred peer slots'.split())
+encode = json.JSONEncoder(separators=(',', ':')).encode
+
+
+def packed(event):
+    keys = COLUMNS.get(event['kind'])
+    if keys and len(keys) == len(event):
+        try:
+            return encode([event[k] for k in keys])
+        except KeyError:
+            pass
+    return encode(event)
+
+
+def unpack(data):
+    row = json.loads(data)
+    return dict(zip(COLUMNS[row[0]], row)) if isinstance(row, list) else row
+
+
 def used_bytes(db):
     # Exclude reusable pages and transient WAL copies. Only one run writes at a time.
     pages = db.execute('PRAGMA page_count').fetchone()[0] - db.execute('PRAGMA freelist_count').fetchone()[0]
@@ -204,7 +231,7 @@ class Events(Sequence):
     def range(self, start, stop):
         rows = self.db.execute('SELECT data FROM events WHERE run=? AND i>? AND i<=? ORDER BY i',
                                (self.key, start, stop))
-        return (json.loads(row[0]) for row in rows)
+        return (unpack(row[0]) for row in rows)
 
     def append(self, event, *, rebuild=False):
         index = self.count + 1
@@ -225,7 +252,7 @@ class Events(Sequence):
             else:
                 event = dict(event, kind='redelivery')
         kind = event['kind']
-        data = json.dumps(event, separators=(',', ':'))
+        data = packed(event)
         if not rebuild:
             self.db.execute('INSERT INTO events VALUES (?,?,?,?,?,?,?,?)',
                             (self.key, index, event['t'], kind, event.get('id'), kind not in HIDDEN, data,
@@ -243,7 +270,7 @@ class Events(Sequence):
 
 
 CHUNK_BYTES = 32 * 1024**2
-SCHEMA = 2
+SCHEMA = 3
 CHECKPOINT = 3
 WIDTHS = (100, 1000, 10000, 60000)
 FINISHED = {'stopped', 'finished', 'error', 'imported', 'skipped', 'limit'}
@@ -302,6 +329,9 @@ class History:
                 db.execute('''CREATE TABLE buckets (run TEXT,flow TEXT,width INTEGER,bin INTEGER,n INTEGER,
                     low INTEGER,high INTEGER,packet INTEGER, PRIMARY KEY(run,flow,width,bin)) WITHOUT ROWID''')
                 db.execute('PRAGMA user_version=2')
+            if version < 3:
+                # New writes may contain positional JSON. Original object rows stay readable.
+                db.execute('PRAGMA user_version=3')
             for key, in db.execute('SELECT key FROM runs').fetchall():
                 stale = db.execute('SELECT 1 FROM checkpoints WHERE run=? AND version!=? LIMIT 1',
                                    (key, CHECKPOINT)).fetchone()
@@ -369,7 +399,7 @@ class History:
         sql = 'SELECT data FROM events WHERE run=?'
         if kinds:
             sql += ' AND kind IN (' + ','.join('?' * len(kinds)) + ')'
-        return (json.loads(row[0]) for row in self.db.execute(sql + ' ORDER BY i', (key, *kinds)))
+        return (unpack(row[0]) for row in self.db.execute(sql + ' ORDER BY i', (key, *kinds)))
 
     def points(self, key, start, end, zero=0, flow=None):
         # Coarsen only display data. Include both extrema, the count and a drill-down ID.
@@ -418,12 +448,16 @@ class History:
             end = self.db.execute('SELECT i FROM events WHERE run=? AND t<=? ORDER BY t DESC,i DESC LIMIT 1',
                                   (key, at)).fetchone()
             stop = end[0] if end else 0
-        row = self.db.execute('SELECT i,state FROM checkpoints WHERE run=? AND i<=? AND version=? ORDER BY i DESC LIMIT 1',
-                              (key, stop, CHECKPOINT)).fetchone()
-        index, state = (row[0], json.loads(zlib.decompress(row[1]))) if row else (0, initial(s))
+        snapshot = live.pop('_snapshot', None) if isinstance(live, dict) else None
+        if snapshot and snapshot[0] <= stop:
+            index, state = snapshot[0], json.loads(snapshot[1])
+        else:
+            row = self.db.execute('SELECT i,state FROM checkpoints WHERE run=? AND i<=? AND version=? ORDER BY i DESC LIMIT 1',
+                                  (key, stop, CHECKPOINT)).fetchone()
+            index, state = (row[0], json.loads(zlib.decompress(row[1]))) if row else (0, initial(s))
         for data, in self.db.execute('SELECT data FROM events WHERE run=? AND i>? AND i<=? ORDER BY i',
                                      (key, index, stop)):
-            apply(state, json.loads(data))
+            apply(state, unpack(data))
         if live and at == horizon and summary['status'] not in FINISHED:
             summary.update(totals(state))
         groups = state['byFlow']
@@ -459,7 +493,7 @@ class History:
             rows = self.db.execute('''SELECT data FROM events INDEXED BY visible_events
                 WHERE run=? AND i<=? AND visible=1 AND (? IS NULL OR flow IS NULL OR flow=?)
                 ORDER BY i DESC LIMIT ?''', (key, stop, flow, flow, limit + 1))
-            log = [json.loads(r[0]) for r in rows][::-1]
+            log = [unpack(r[0]) for r in rows][::-1]
             if flow:
                 log = [e for e in log if 'flows' not in e or flow in e['flows']]
         start, end = window or (0, horizon)
@@ -533,7 +567,7 @@ class History:
             data.extend(json.dumps(dict(scenario=s, summary=summary)).encode() + b'\n')
         stop = part
         for text, in self.db.execute('SELECT data FROM events WHERE run=? AND i>? ORDER BY i', (key, part)):
-            line = text.encode() + b'\n'
+            line = (encode(unpack(text)) if text.startswith('[') else text).encode() + b'\n'
             if len(data) + len(line) > (CHUNK_BYTES - 1024) * 3 // 4:
                 break
             data.extend(line)

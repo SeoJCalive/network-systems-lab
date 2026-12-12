@@ -58,6 +58,7 @@ class Node:
         self.generation = config['generation']
         self.peers = {}
         self.attempt = 0
+        self.outbox = []
         self.advertising = set()
         self.held = {}
         self.refresh_at = defaultdict(int)
@@ -87,7 +88,14 @@ class Node:
 
     def emit(self, kind, **data):
         data.setdefault('stamp', time.monotonic())
-        send(self.control, dict(kind=kind, generation=self.generation, **data))
+        if not self.outbox:
+            asyncio.get_running_loop().call_soon(self.flush)
+        self.outbox.append(dict(kind=kind, generation=self.generation, **data))
+
+    def flush(self):
+        # One management write per event-loop turn; DATA and ACK remain individual TCP frames.
+        send(self.control, self.outbox)
+        self.outbox.clear()
 
     def advertise(self, peer, message):
         if self.profiles[peer].get('control'):
