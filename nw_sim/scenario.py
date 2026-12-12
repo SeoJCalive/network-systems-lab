@@ -134,6 +134,8 @@ def validate_fault(s, f, *, timed=False):
     rule = FAULTS[kind]
     if rule.maximum:
         keys += ' value'
+    if rule.directional:
+        keys += ' sender'
     if rule.ack and 'ackOnly' in f:
         keys += ' ackOnly'
         require(type(f['ackOnly']) is bool, 'ackOnly: expected boolean')
@@ -155,6 +157,8 @@ def validate_fault(s, f, *, timed=False):
     else:
 
         require(any(t == edge(l['a'], l['b']) for l in s['links']), 'Expected sorted link id (A:B)')
+        if rule.directional:
+            require(f['sender'] in t.split(':'), 'Expected one sending endpoint')
 
 
 def load(path):
@@ -192,7 +196,7 @@ def profiles(s, name, faults):
                 continue
             if rule.apply:
                 rule.apply(p, f)
-            if rule.transmit:
+            if rule.transmit and (not rule.directional or f['sender'] == name):
                 p.setdefault('effects', []).append((f['type'], f))
         result[b if a == name else a] = p
     return result

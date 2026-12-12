@@ -110,7 +110,7 @@ def window(anchor, entries, end, events, restoring=False):
         if kind == 'route' and route is None:
             route = t - zero
         if kind == ('reachable' if restoring else 'unreachable') and detection is None:
-            if FAULTS[f['type']].touches(f['target'], e['node'], e['peer']):
+            if FAULTS[f['type']].observes(f, e['node'], e['peer']):
                 detection = t - zero
         if t >= zero and kind == 'send':
             opportunities.add(e['id'])

@@ -171,7 +171,9 @@ export function topology(root, s, clear) {
       }
       fault.hidden = !f;
       if (f) {
-        fault.firstChild.textContent = `${faultText(f)} · ${f.start != null ? '적용됨' : '적용 중'}`;
+        fault.classList.toggle('measured', !!f.observed);
+        fault.firstChild.textContent = f.observed ? `! ${f.fid}` : `${faultText(f)} · ${f.start != null ? '적용됨' : '적용 중'}`;
+        fault.title = faultText(f);
         fault.lastChild.hidden = f.duration != null || f.type === 'partition';
         fault.lastChild.disabled = !canClear;
         fault.lastChild.onclick = () => clear(f.target);

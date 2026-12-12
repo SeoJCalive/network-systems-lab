@@ -20,7 +20,7 @@ DEFAULT_DB = Path.home() / '.local/share/network-systems-lab/history.sqlite3'
 HIDDEN = {'table', 'queue', 'pending', 'settled', 'control', 'flight', 'tx', 'reachable', 'dispatch', 'classify'}
 HIDDEN.update({'slot', 'signal', 'restoring', 'served'})
 COUNTERS = tuple(k for k, m in METRICS.items() if m.event)
-EVENTS = HIDDEN | BY_EVENT.keys() | {'ready', 'exit', 'pause', 'resume', 'open', 'close', 'unreachable',
+EVENTS = HIDDEN | BY_EVENT.keys() | {'effect', 'ready', 'exit', 'pause', 'resume', 'open', 'close', 'unreachable',
     'receive', 'error', 'timeout', 'plan', 'fault', 'applied', 'restore', 'missed', 'drain', 'release', 'repeat', 'repeatStop'}
 
 
@@ -77,6 +77,14 @@ def apply(state, e):
         if kind == 'missed':
             f['missed'] = True
             f['unconfirmed'] = e.get('unconfirmed', False)
+    if kind == 'effect':
+        fault = state['faults'][str(e['fid'])]
+        stats = fault.setdefault('observed', dict(trials=0, taken=0))
+        stats['trials'] += 1
+        stats['taken'] += int(e['taken'])
+        if 'extra' in e:
+            stats['low'] = min(stats.get('low', e['extra']), e['extra'])
+            stats['high'] = max(stats.get('high', 0), e['extra'])
     if kind == 'ready':
         n.update(status='running', pid=e['pid'], port=e['port'], seen=list(e.get('seen', [])), processed=e.get('processed', 0))
     elif kind == 'exit':
@@ -408,7 +416,9 @@ class History:
                 table['rows'] = evidence(s, summary['mode'], table)
             table = node['tables'].get(flow or state['first'])
             if table:
-                node.update(table=table, rows=table['rows'], path=table['path'])
+                node.update(table=table, rows=table['rows'])
+                if flow:
+                    node['path'] = table['path']
         if flow:
             state.update(counts=groups[flow]['counts'], latest=groups[flow].get('latest'))
         start_recent = max(0, at-2000)
@@ -598,6 +608,10 @@ def validate_event(s, e, last, end, mode):
         require(e.get('flow') in ids, 'Unknown flow')
     if 'flows' in e:
         require(isinstance(e['flows'], list) and set(e['flows']) <= ids, 'Unknown route group')
+    if e['kind'] == 'effect':
+        require(type(e['fid']) is int and type(e['taken']) is bool and e['peer'] in nodes, 'Invalid effect')
+        if 'extra' in e:
+            require(type(e['extra']) is int and 0 <= e['extra'] <= 2000, 'Invalid delay')
     if e['kind'] == 'queue':
         require(isinstance(e['slots'], list) and len(e['slots']) <= 64 and
                 all(isinstance(slot, dict) and slot.get('flow') in ids | {None} for slot in e['slots']), 'Invalid queue')

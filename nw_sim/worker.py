@@ -18,6 +18,24 @@ def send(writer, obj):
     writer.write(json.dumps(obj, separators=(',', ':')).encode() + b'\n')
 
 
+class Transmission:
+    """Post-service actions share the real write, drop and attempt accounting paths."""
+    def __init__(self, node, stream, info, drop):
+        self.node, self.stream, self.info, self.drop = node, stream, info, drop
+
+    def record(self, fault, taken, **details):
+        self.node.emit('effect', **self.info, fid=fault['fid'], effect=fault['type'], taken=taken, **details)
+
+    def draw(self, fault, **details):
+        draw = self.node.rng.randrange(100)
+        taken = draw < fault['value']
+        self.record(fault, taken, draw=draw, **details)
+        return taken
+
+    def copy(self):
+        self.node.emit('flight', **self.info, ms=0, copy=True)
+
+
 class Node:
     def __init__(self, name, control, config):
         self.name, self.control = name, control
@@ -41,6 +59,7 @@ class Node:
         self.peers = {}
         self.attempt = 0
         self.advertising = set()
+        self.held = {}
         self.refresh_at = defaultdict(int)
         self.flows = {f['id']: f for f in flows(self.s)}
         router = ROUTERS[config['mode']]
@@ -236,8 +255,11 @@ class Node:
                 self.release(peer, queue, ready)
                 self.emit('served', **info)
             callback = transmit
-            for kind, fault in p.get('effects', ()):
-                callback = FAULTS[kind].transmit(self, peer, msg, fault, callback)
+            if 'effects' in p:
+                wire = Transmission(self, stream, info, dropped)
+                for kind, fault in reversed(p['effects']):
+                    action = FAULTS[kind].transmit
+                    callback = lambda f=fault, fn=action, then=callback: fn(wire, f, then)
             loop.call_later(p['ms'] / 1000, callback)
 
         if ready > now:

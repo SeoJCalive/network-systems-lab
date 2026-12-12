@@ -1,4 +1,4 @@
-import { seconds, pathText, faultText, targetText, packetButton } from './copy.js';
+import { seconds, pathText, faultText, targetText, packetButton, kinds } from './copy.js';
 
 const $ = (id) => document.getElementById(id);
 const labels = {
@@ -27,7 +27,8 @@ function row(e, trace) {
   if (e.kind === 'flight') text = e.service || e.wait ? `${e.frame} 대기 ${e.wait} ms · 처리 ${+e.service.toFixed(2)} ms` : `${e.frame} · ${e.ms} ms`;
   if (e.kind === 'served') text = `${e.frame} · 처리 완료`;
   if (e.kind === 'route') text = `경로 · ${pathText(e.path)}`;
-  if (e.kind === 'drop') text = `${e.frame || ''} ${reasons[e.reason]}`;
+  if (e.kind === 'drop') text = `${e.frame || ''} ${reasons[e.reason] || kinds[e.reason] || '버림'}`;
+  if (e.kind === 'effect') text = `${e.frame} · ${kinds[e.effect]}${e.extra != null ? ` +${e.extra} ms` : e.taken ? ' 적용' : ' 미적용'}`;
   return `<div class="event"><button data-time="${e.t}" title="수신 ${seconds(e.t)}초로 이동">${seconds(e.occurred ?? e.t)}초</button>
     ${trace ? '' : `<span>${e.id ? packetButton(e.id, e.flow) : e.flow || e.flows?.join(' ') || ''}</span>`}<span>${where}</span><span>${text}</span></div>`;
 }
@@ -61,7 +62,7 @@ function schedule(entry, clipped) {
   const actual = missed ? (entry.unconfirmed ? '적용 확인 전 종료' : '놓침') : start != null ? `적용 ${seconds(start)}${end != null ? '–' + seconds(end) : ''}초`
     : requested != null ? '적용 중' : '대기';
   const error = duration && start != null ? ` · 시작 ${start - at >= 0 ? '+' : ''}${start - at} ms` : '';
-  return `<div><button data-fault="${entry.fid}">${entry.fid}. ${targetText(entry.target)} · ${faultText(entry)}</button>
+  return `<div class="${entry.observed ? 'measured' : ''}"><button data-fault="${entry.fid}">${entry.fid}. ${targetText(entry.target)} · ${faultText(entry)}</button>
     <span>${plan}</span><span>${actual}${error}${clipped ? ' · 일부만 복사' : ''}</span></div>`;
 }
 

@@ -1,5 +1,8 @@
 import asyncio
 import unittest
+from collections import Counter
+
+from nw_sim.faults import FAULTS
 
 from nw_sim.compare import compare, conditions
 from nw_sim.lab import Lab
@@ -80,3 +83,66 @@ class Traffic(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({e['flow'] for e in r.events if e['kind']=='send'}, set(r.flows))
         self.assertTrue(r.summary()['overflow'])
         self.assertFalse(r.processes)
+
+    async def test_recorded_effects_and_pairing(self):
+        # Non-overlapping bursts, fixed seed. Verify actual TCP receive order and
+        # counts against each rate draw, not just the profile or the reducer.
+        h = self.lab.history
+        s = dict(self.s, nodes=self.s['nodes'][:2], links=[dict(a='S',b='A',ms=4,capacity=500,slots=64)],
+                 flows=[dict(id='F1',source='S',destination='A',pattern=dict(type='manual'))], timeout=600)
+        for kind in ('jitter','reorder','duplicate','oneway'):
+            with self.subTest(kind=kind):
+                options = dict(sender='A') if kind=='oneway' else dict(value=50)
+                fault = dict(type=kind, target='A:S', **options)
+                self.lab.start(s, 'dv')
+                r, = self.lab.runs
+                async def wait(predicate):
+                    while not predicate():
+                        await asyncio.sleep(.01)
+                await asyncio.wait_for(wait(lambda: r.status=='running' and r.events.state['nodes']['S']['path']), 4)
+                r.inject(fault)
+                await asyncio.wait_for(wait(lambda: r.applied), 2)
+                for _ in range(3):
+                    r.send_packets(20)
+                await asyncio.wait_for(wait(lambda: r.summary()['deliver']==60), 3)
+                if kind == 'oneway':
+                    await asyncio.wait_for(wait(lambda: r.summary()['drop']==60), 2)
+                    r.clear('A:S')
+                    await asyncio.wait_for(wait(lambda: not r.applied), 2)
+                await self.lab.close()
+                self.assertEqual(r.summary()['unfinished'], 0)
+                events = list(r.events)
+                effects = [e for e in events if e['kind']=='effect']
+                data = [e for e in effects if e['frame']=='DATA']
+                received = [e['id'] for e in events if e['kind'] in ('receive','duplicate')]
+                sent = [e['id'] for e in events if e['kind']=='send']
+                if kind == 'oneway':
+                    self.assertEqual([(e['node'],e['peer']) for e in effects], [('A','S')]*60)
+                    self.assertEqual(sum(e.get('reason')=='oneway' for e in events),60)
+                    self.assertEqual(r.summary()['ack'],60)  # retried only after release
+                elif kind == 'jitter':
+                    self.assertEqual(len(data),60)
+                    starts = {e['id']:e['occurred'] for e in data}
+                    writes = {e['id']:e['occurred'] for e in events if e['kind']=='tx' and e['frame']=='DATA'}
+                    for e in data:
+                        self.assertTrue(0 <= e['extra'] <= 50)
+                        self.assertGreaterEqual(writes[e['id']]-starts[e['id']],e['extra']-1)
+                    self.assertGreater(max(e['extra'] for e in data)-min(e['extra'] for e in data),40)
+                else:
+                    self.assertTrue(all(e['taken']==(e['draw']<50) for e in effects))
+                    selected = {e['id'] for e in data if e['taken']}
+                    self.assertTrue(.25 <= len(selected)/len(data) <= .75)
+                    if kind == 'duplicate':
+                        self.assertEqual(Counter(received),Counter(sent)+Counter(selected))
+                        self.assertEqual(r.summary()['duplicate'],len(selected))
+                    else:
+                        self.assertEqual(len(data),30)
+                        pairs = [sent[i:i+2] for i in range(0,60,2)]
+                        self.assertEqual(received,[x for a,b in pairs for x in ([b,a] if b in selected else [a,b])])
+                restored, = h.import_trace(h.export([r.key]))
+                self.assertEqual(compare(h,[r.key,restored])['faults'][0]['type'],kind)
+                stats = h.view(restored)['faults']['1']['observed']
+                self.assertEqual(stats['taken'],sum(e['taken'] for e in effects))
+                other = dict(fault, sender='S') if kind=='oneway' else dict(fault, value=49)
+                self.assertNotEqual(FAULTS[kind].signature(fault), FAULTS[kind].signature(other))
+                print(kind, stats, flush=True)

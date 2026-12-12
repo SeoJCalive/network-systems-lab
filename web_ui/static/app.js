@@ -322,6 +322,7 @@ for (const key of ['name', 'delay', 'timeout']) {
         if (l.b === selected) l.b = name;
       }
       const rename = (id) => id === selected ? name : id;
+      for (const f of s.faults) if (f.sender) f.sender = rename(f.sender);
       for (const f of s.faults) f.target = Array.isArray(f.target) ? f.target.map(rename)
         : f.target.split(':').map(rename).sort().join(':');
       for (const f of s.flows || []) {
@@ -437,6 +438,11 @@ function parameters() {
   $('value').value = Math.min(100, rule.maximum / 2);
   $('unit').textContent = rule.unit;
   $('ackField').hidden = !rule.ack;
+  $('directionField').hidden = !rule.directional;
+  if (rule.directional) {
+    const ends = selected.split(':');
+    $('direction').replaceChildren(...ends.map((n,i) => new Option(`${n} → ${ends[1-i]}`,n)));
+  }
   $('ackOnly').checked = false;
 }
 $('type').onchange = () => { parameters(); render(); };
@@ -452,6 +458,7 @@ $('inject').onclick = () => {
   if ($('when').value === 'plan') Object.assign(fault, { at: millis('at'), duration: millis('duration') });
   if (!$('valueField').hidden) fault.value = +$('value').value;
   if (catalog.faults[fault.type].ack) fault.ackOnly = $('ackOnly').checked;
+  if (catalog.faults[fault.type].directional) fault.sender = $('direction').value;
   if (locked()) command('fault', { fault });
   else {
     remember();
@@ -652,6 +659,7 @@ $('plans').onclick = (event) => {
   if (remove != null) s.faults.splice(+remove, 1);
   else if (unsend === 'all') delete s.sends;
   else s.sends.splice(+unsend, 1);
+  syncFlows();
   render();
 };
 $('sendAt').oninput = render;
@@ -703,7 +711,8 @@ $('draft').onclick = () => {
     load(next.scenario, next.mode);
   }
 };
-function openRecord(key, at, packet) {
+function openRecord(key, at, packet, selectedFlow) {
+  if (selectedFlow != null) scope = selectedFlow;
   if (!archive) workspace = { scenario: s, mode };
   archive = key;
   cursor = at;

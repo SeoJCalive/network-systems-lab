@@ -18,5 +18,9 @@ export const targetText = (target) => Array.isArray(target) ? target.join(', ') 
 
 export function faultText(f) {
   const value = f.value ? ` ${f.value} ${catalog.faults[f.type].unit}` : '';
-  return (f.ackOnly ? 'ACK ' : '') + kinds[f.type] + value;
+  const direction = f.sender ? ` ${f.sender} → ${f.target.split(':').find(n => n !== f.sender)}` : '';
+  const o = f.observed;
+  const observed = !o ? '' : o.low != null ? ` · 관측 ${o.low}–${o.high} ms`
+    : ` · ${o.taken}/${o.trials} ${direction ? '차단' : `(${(o.taken*100/o.trials).toFixed(1)}%)`}`;
+  return (f.ackOnly ? 'ACK ' : '') + kinds[f.type] + direction + value + observed;
 }
