@@ -18,7 +18,8 @@ STATIC = Path(__file__).parent / 'static'
 class API:
     def __init__(self):
         self.lab = Lab()
-        self.presets = {name: load(PRESETS / f'{name}.json') for name in ('dual', 'line', 'ring', 'mesh')}
+        self.presets = {name: load(PRESETS / f'{name}.json')
+                        for name in ('triangle', 'dual', 'line', 'ring', 'mesh')}
 
     async def request(self, path, query, body):
         lab = self.lab
@@ -26,12 +27,22 @@ class API:
             require(isinstance(body, dict), 'Expected object')
             if path == '/api/start':
                 lab.start(body.get('scenario'), body.get('mode'))
-            elif path == '/api/stop':
+                return {'ok': True, 'key': lab.runs[0].key}
+            require(lab.runs and body.get('key') == lab.runs[0].key, '실행이 바뀌었습니다.')
+            if path == '/api/stop':
                 await lab.close()
+                return {'ok': True}
+            run = lab.runs[0]
+            require(not lab.comparing and run.status == 'running' and not run.stop.is_set(),
+                    '실행 중인 망이 없습니다.')
+            if path == '/api/send':
+                run.send_packets(body.get('count', 1), body.get('interval'))
+            elif path == '/api/repeat-stop':
+                run.repeat = None
             elif path == '/api/fault':
-                require(not lab.comparing and lab.runs and body.get('key') == lab.runs[0].key,
-                        'Select a live single run')
-                lab.runs[0].inject(body.get('fault'))
+                run.inject(body.get('fault'))
+            elif path == '/api/clear':
+                run.clear(body.get('target'))
             else:
                 raise ValueError('Unknown command')
             return {'ok': True}
