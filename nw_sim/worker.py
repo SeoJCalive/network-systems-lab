@@ -388,12 +388,13 @@ class Node:
                     peer = cmd['observe']
                     self.emit('signal', peer=peer, pauseId=cmd['pauseId'], seenAt=self.last.get(peer))
                 if 'profiles' in cmd:
+                    installed = time.monotonic()
                     self.profiles = cmd['profiles']
                     for peer in list(self.streams):
                         if self.profiles[peer]['cut']:
                             self.disconnect(peer)
                     self.refresh()
-                    self.emit('configured', revision=cmd['revision'])
+                    self.emit('configured', revision=cmd['revision'], stamp=installed)
 
 
 async def main(name, listener, control):

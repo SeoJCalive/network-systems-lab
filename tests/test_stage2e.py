@@ -32,6 +32,21 @@ class Comparison(unittest.TestCase):
         self.assertEqual((r['loadDelivered'], r['throughput'], r['deliver']), (35, 11.67, 55))
         self.assertEqual(r['byFlow']['F1']['rates']['deliver'], 11.67)
 
+    def test_route_after_cut_before_confirmation(self):
+        info = dict(key='cut', mode='dv', elapsed=3200, status='finished', timing=1)
+        log = self.h.create(triangle(), info)
+        fault = dict(type='cut', target='A:T', fid=1)
+        log.append(dict(t=0, node='S', kind='route', flows=['F1'], path=['S','A','T']))
+        log.append(dict(t=1499, node='', kind='fault', fault=fault))
+        log.append(dict(t=1504, node='', kind='applied', fault=fault, occurred=1500))
+        log.append(dict(t=1505, node='S', kind='route', flows=['F1'], path=['S','T'], occurred=1502))
+        self.h.finish(info | totals(log.state))
+        replay, = self.h.import_trace(self.h.export(['cut']))
+        for r in compare(self.h, ['cut', replay])['runs']:
+            self.assertEqual((r['zero'], r['confirmed'], r['route']), (1500, 1504, 2))
+            self.assertEqual(r['byFlow']['F1']['route'], 2)
+            self.assertEqual(r['changes'][-1]['received'], 1505)
+
     def test_affected_only(self):
         for key, target in [('one','A:T'), ('both','A:S'), ('neither','S:T')]:
             info = dict(key=key, mode='ls', elapsed=3200, status='finished', timing=1)

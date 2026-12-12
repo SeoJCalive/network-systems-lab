@@ -101,12 +101,13 @@ def interventions(history, key):
         elif fid in entries:
             item = entries[fid]
             if kind == 'applied':
-                item['zero'] = t
+                item['zero'] = e.get('occurred', t)
+                item['confirmed'] = t
                 matched[item['pair']] = item
             else:
                 item.setdefault('until', t)
                 if kind == 'restore':
-                    item['restored'] = t
+                    item['restored'] = e.get('occurred', t)
     return list(entries.values()), matched
 
 
@@ -261,7 +262,8 @@ def measure(history, key, anchor, entries, flow=None, full=False):
         changes = [e for e in changes if e['flow'] == selected]
         reasons = result['misses']
     return dict(result, scenario=s, policy=signature(s), manual=actions, manualSends=manual, intervals=intervals, misses=reasons,
-                zero=zero, domain=[low-zero, high-zero], series=history.points(key, low, high, zero, selected),
+                zero=zero, confirmed=anchor.get('confirmed') if anchor else None,
+                domain=[low-zero, high-zero], series=history.points(key, low, high, zero, selected),
                 changes=changes, byFlow=by_flow)
 
 

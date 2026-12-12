@@ -40,6 +40,7 @@ def comparison(db):
                 for r, one in zip(data['runs'], api(url+'&flow=F1')['runs']):
                     print('triangle', r['mode'], r['affected'], r['route'], r['recovery'], flush=True)
                     assert r['affected']==['F1'] and r['route'] is not None and r['recovery'] is not None
+                    assert r['route'] >= 0 and r['zero'] <= r['confirmed'] + 1
                     assert r['byFlow']['F2']['route'] is None and r['byFlow']['F2']['recovery'] is None
                     assert all(r[k]==one[k] for k in ('route','recovery','arrival'))
 

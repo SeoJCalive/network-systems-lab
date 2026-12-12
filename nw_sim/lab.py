@@ -44,6 +44,7 @@ class Run:
         self.manual = {}
         self.revision = 0
         self.configured = {}
+        self.installed = {}
         self.ready = set()
         self.sequence = 0
         self.flows = {f['id']: f for f in flows(self.scenario)}
@@ -144,6 +145,8 @@ class Run:
                     for event in json.loads(line):
                         if event['kind'] == 'configured':
                             self.configured[name] = event['revision']
+                            if event['revision'] in self.installed:
+                                self.installed[event['revision']].setdefault(name, event['stamp'])
                             self.confirm_changes()
                             continue
                         if event['kind'] == 'ready':
@@ -366,15 +369,27 @@ class Run:
             if any(self.configured.get(n, 0) < revision for n in endpoints):
                 continue
             del self.changes[fid]
+            # A cut can reroute packets before the second endpoint even responds.
+            # Keep receipt time for replay, first installation for elapsed times.
+            stamps = self.installed[revision]
+            targets = [f['sender']] if 'sender' in f else endpoints
+            if FAULTS[f['type']].action:
+                targets = [f['target']]
+            stamp = min((stamps[n] for n in targets if n in stamps), default=None)
             if restoring:
                 self.applied.discard(fid)
-                self.log('', 'restore', fault=f)
+                self.log('', 'restore', fault=f, stamp=stamp)
             else:
                 self.applied.add(fid)
-                self.log('', 'applied', fault=f)
+                self.log('', 'applied', fault=f, stamp=stamp)
+        pending = {change[3] for change in self.changes.values()}
+        for rev in list(self.installed):
+            if rev < self.revision and rev not in pending:
+                del self.installed[rev]
 
     async def apply(self, active):
         self.revision += 1
+        stamps = self.installed[self.revision] = {}
         for f in active:
             if f not in self.active:
                 self.log('', 'fault', fault=f)
@@ -386,13 +401,16 @@ class Run:
         for name, port in self.ports.items():
             if name in down:
                 if name in self.processes:
+                    stamps[name] = time.monotonic()
                     await self.terminate(name)
                 continue
             if name not in self.processes:
+                stamps[name] = time.monotonic()
                 with socket.create_server((LOCAL, port)) as listener:
                     await self.spawn(name, listener)
             proc = self.processes[name]
             if name in pause and name not in self.paused:
+                stamps[name] = time.monotonic()
                 proc.send_signal(signal.SIGSTOP)
                 self.paused.add(name)
                 self.log(name, 'pause', pauseId=self.revision)
@@ -400,6 +418,7 @@ class Run:
                     if peer in self.channels and peer not in pause | down:
                         send(self.channels[peer][0], dict(key=self.key, observe=name, pauseId=self.revision))
             elif name not in pause and name in self.paused:
+                stamps[name] = time.monotonic()
                 proc.send_signal(signal.SIGCONT)
                 self.paused.remove(name)
                 self.log(name, 'resume')
