@@ -53,7 +53,7 @@ async def viewer(args):
             index = 0
             while True:
                 for e in run.events[index:]:
-                    if e['kind'] not in ('flight', 'tx', 'reachable'):
+                    if e['kind'] not in ('flight', 'tx', 'reachable', 'table', 'queue', 'pending', 'settled'):
                         details = ' '.join(f'{k}={v}' for k, v in e.items() if k not in ('t', 'node', 'kind'))
                         print(f"{run.mode:5} {e['t']/1000:7.3f} {e['node']:10} {e['kind']:12} {details}", flush=True)
                 index = len(run.events)

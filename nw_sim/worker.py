@@ -78,7 +78,8 @@ class Node:
                 send(writer, dict(token=self.token, name=self.name))
             self.streams[peer] = writer
             self.last[peer] = time.monotonic()
-            self.emit('open', peer=peer)
+            self.emit('open', peer=peer, local=writer.get_extra_info('sockname')[1],
+                      remote=writer.get_extra_info('peername')[1])
             self.refresh()
             while raw := await reader.readline():
                 if self.streams.get(peer) is not writer:
@@ -117,6 +118,15 @@ class Node:
                 send(writer, dict(kind='hello'))
             await asyncio.sleep(.15)
 
+    def release(self, peer, queue, now):
+        # Ignore timers belonging to an old connection. Release service slots even
+        # if this peer never gets another frame; propagation is not queue time.
+        if self.queue.get(peer) is not queue or not queue or queue[0][0] > now:
+            return
+        while queue and queue[0][0] <= now:
+            queue.pop(0)
+        self.emit('queue', peer=peer, slots=[item for _, item in queue])
+
     def transport(self, peer, msg):
         stream = self.streams.get(peer)
         p = self.profiles[peer]
@@ -126,12 +136,16 @@ class Node:
             return
         now = time.monotonic()
         queue = self.queue[peer]
-        queue[:] = [t for t in queue if t > now]
+        if queue:
+            self.release(peer, queue, now)
         if len(queue) >= 4:
             self.emit('drop', **info, reason='overflow')
             return
-        ready = (queue[-1] if queue else now) + p['service'] / 1000
-        queue.append(ready)
+        ready = (queue[-1][0] if queue else now) + p['service'] / 1000
+        if ready > now:
+            queue.append((ready, dict(id=msg['id'], frame=msg['kind'])))
+            self.emit('queue', peer=peer, slots=[item for _, item in queue])
+            asyncio.get_running_loop().call_later(ready - now, self.release, peer, queue, ready)
         delay = ready - now + p['ms'] / 1000
         self.emit('flight', **info, ms=round(delay * 1000))
 
@@ -153,11 +167,12 @@ class Node:
             if seq in self.pending and peer in self.pending[seq][1]:
                 self.pending[seq][0].set()
             return
-        self.transport(peer, dict(kind='ACK', id=seq))
-        if seq in self.seen:
-            self.emit('duplicate', id=seq, peer=peer)
-            return
+        duplicate = seq in self.seen
         self.seen.add(seq)
+        self.emit('duplicate' if duplicate else 'receive', id=seq, peer=peer)
+        self.transport(peer, dict(kind='ACK', id=seq))
+        if duplicate:
+            return
         msg['path'].append(self.name)
         if self.name == self.s['sink']:
             self.emit('deliver', id=seq, path=msg['path'],
@@ -175,10 +190,13 @@ class Node:
                 if attempt:
                     self.emit('retry', id=seq, attempt=attempt)
                 route = self.router.choose(msg['path'], avoid=previous)
-                if len(route) > 1:
-                    previous = route[1]
-                    attempted.add(previous)
-                    self.transport(previous, msg)
+                peer = route[1] if len(route) > 1 else None
+                if peer:
+                    previous = peer
+                    attempted.add(peer)
+                self.emit('pending', id=seq, peer=peer, attempt=attempt, peers=sorted(attempted))
+                if peer:
+                    self.transport(peer, msg)
                 else:
                     self.emit('drop', id=seq, reason='no route')
                 try:
@@ -189,6 +207,7 @@ class Node:
             self.emit('exhausted', id=seq)
         finally:
             del self.pending[seq]
+            self.emit('settled', id=seq)
 
     def originate(self, seq):
         self.seen.add(seq)

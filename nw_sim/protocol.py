@@ -84,6 +84,8 @@ class Router:
                          if u in self.database.get(v, {}).get('costs', {})}
                      for u, m in self.database.items()}
             path = shortest(graph, me, self.sink)
+            cost = sum(graph[a][b] for a, b in zip(path, path[1:])) if path else None
+            table = dict(database={u: m['costs'] for u, m in self.database.items()}, cost=cost)
         elif self.mode == 'dv':
             # Bellman-Ford for the sink. Carry a path for loop rejection.
             candidates = [(0, [me])] if me == self.sink else []
@@ -92,6 +94,7 @@ class Router:
                     candidates.append((self.costs[peer] + offer['cost'], [me] + offer['path']))
             cost, path = min(candidates, default=(None, []))
             self.advertise(dict(kind='DV', path=path, cost=cost), refresh)
+            table = dict(offers=self.offers.copy(), cost=cost)
         else:
             # Propagate downstream availability separately for each pinned path.
             self.options = {}
@@ -103,6 +106,9 @@ class Router:
                     self.options[i] = suffix
             path = next(iter(self.options.values()), [])
             self.advertise(dict(kind='FIXED', ready=list(self.options)), refresh)
+            table = dict(paths=self.paths, ready=list(self.options))
+        # An offer, adjacency or backup can change without changing the best path.
+        self.emit('table', costs=self.costs, path=path, **table)
         if path != self.path:
             self.path = path
             self.emit('route', path=path)
