@@ -1,9 +1,11 @@
 // node --test tests/test_trace.mjs (no packages required)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeFaults, atTime, observe, packetTrace } from '../web_ui/static/trace.js';
+import { activeFaults, observe as decode, packetTrace } from '../web_ui/static/trace.js';
+import { execFileSync } from 'node:child_process';
 
 const scenario = {
+  source: 'S', sink: 'T',
   nodes: ['S', 'A', 'T'].map((id) => ({ id })),
   links: [{ a: 'S', b: 'T' }, { a: 'S', b: 'A' }, { a: 'A', b: 'T' }],
 };
@@ -38,6 +40,30 @@ const events = [
 ];
 const batch = (events) => ({ scenario, summary, events });
 
+// Production replay now lives in SQLite. Feed the same incremental fixtures through it.
+const snapshots = new WeakMap();
+function atTime(frame, at) {
+  const view = decode(JSON.parse(execFileSync('python3', ['-c', `
+import sys, json
+from nw_sim.history import History
+s = json.load(sys.stdin)
+h = History(':memory:')
+log = h.create(s['scenario'], dict(s['summary'], mode='dv'))
+for e in s['events']:
+    if e['kind'] == 'table': e['offers'] = {}
+    log.append(e)
+v = h.view('run', s['at'])
+v['arrivals'] = h.points('run', 0, s['at'])
+print(json.dumps(v))
+`], {input: JSON.stringify({...snapshots.get(frame), at})})));
+  return view;
+}
+function observe(frame, batch) {
+  frame ??= {};
+  snapshots.set(frame, {...batch, events:[...(snapshots.get(frame)?.events || []), ...batch.events]});
+  return Object.assign(frame, atTime(frame, batch.summary.elapsed));
+}
+
 test('trace follows received DATA, not a route, TCP write, loss or another ID', () => {
   const live = observe(null, batch(events));
   assert.deepEqual([...packetTrace(atTime(live, 10), 1).links], []);
@@ -55,9 +81,9 @@ test('one inclusive cursor for route, traffic, queues, ACKs, faults, pause and c
   const early = atTime(live, 6);
   const paused = atTime(live, 50);
   observe(live, batch(events.slice(18)));
-  assert.deepEqual(early.counts, { send: 1, deliver: 0, retry: 0 });
+  assert.deepEqual([early.counts.send, early.counts.deliver, early.counts.retry], [1, 0, 0]);
   assert.equal(early.nodes.get('S').queues.get('A')[0].id, 1);
-  assert.equal(early.nodes.get('S').pending.get(1).peer, 'A');
+  assert.equal(early.nodes.get('S').pending.get('1').peer, 'A');
   assert.equal(early.links.get('A:S').S.DATA, 0);
   assert.equal(early.arrivals.length, 0);
   assert.equal(activeFaults(early).length, 0);
@@ -65,7 +91,7 @@ test('one inclusive cursor for route, traffic, queues, ACKs, faults, pause and c
   assert.equal(activeFaults(paused)[0].start, 30);
   assert.equal(activeFaults(live).length, 0);
   assert.equal(atTime(live, 35).counts.deliver, 1);
-  assert.deepEqual(paused.counts, { send: 2, deliver: 1, retry: 0 });
+  assert.deepEqual([paused.counts.send, paused.counts.deliver, paused.counts.retry], [2, 1, 0]);
   assert.deepEqual(paused.nodes.get('S').path, ['S', 'A', 'T']);
   assert.equal(paused.nodes.get('S').last, 41);
   assert.equal(paused.nodes.get('S').status, 'paused');
@@ -76,7 +102,7 @@ test('one inclusive cursor for route, traffic, queues, ACKs, faults, pause and c
   assert.equal(live.counts.retry, 1);
   assert.deepEqual(atTime(live, 6), early);
   assert.deepEqual(atTime(live, 50), paused);
-  observe(live, batch([event(480, 'S', 'exit'), event(530, 'S', 'ready', { pid: 101 })]));
+  observe(live, batch([event(480, 'S', 'exit'), event(530, 'S', 'ready', { pid: 101, port: 8123 })]));
   assert.deepEqual(live.nodes.get('S').seen, []);
   assert.deepEqual(live.nodes.get('S').path, []);
   assert.equal(live.nodes.get('S').table, undefined);

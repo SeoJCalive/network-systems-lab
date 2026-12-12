@@ -25,7 +25,11 @@ def supervise(cmd):
     # Adopt even setsid workers if the test process dies.
     if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0):  # PR_SET_CHILD_SUBREAPER
         raise RuntimeError('subreaper unavailable')
-    with tempfile.TemporaryDirectory(dir=Path.cwd()) as home:
+    with tempfile.TemporaryDirectory(dir=Path.home()) as home:
+        real = Path.home() / '.local/share/network-systems-lab'
+        def fingerprint():
+            return [(p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in sorted(real.glob('history.sqlite3*'))]
+        before = fingerprint()
         proc = subprocess.Popen(cmd, env=dict(os.environ, HOME=home, TMPDIR=home, CUDA_VISIBLE_DEVICES=''))
         peak = count = 0
         try:
@@ -46,6 +50,13 @@ def supervise(cmd):
                     pass
         finally:
             print(f'Peak RSS sum {peak} bytes, {count} processes', flush=True)
+            # Chrome double-forks helpers; reap already exited adoptees first.
+            if proc.poll() is not None:
+                try:
+                    while os.waitpid(-1, os.WNOHANG)[0]:
+                        pass
+                except ChildProcessError:
+                    pass
             remaining = set(tree(os.getpid())) - {os.getpid()}
             for pid in remaining:
                 try:
@@ -60,6 +71,8 @@ def supervise(cmd):
                 except ChildProcessError:
                     pass
                 raise RuntimeError(f'FAIL: leftover processes {remaining}')
+            if before != fingerprint():
+                raise RuntimeError('FAIL: real record database changed')
 
 
 if __name__ == '__main__':

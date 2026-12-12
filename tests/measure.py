@@ -103,9 +103,34 @@ def run(db, label, scenario, seconds, period):
     return key, interval
 
 
+def two_cuts(db):
+    s = load(PRESETS / 'triangle.json') | dict(faults=[
+        dict(type='cut',target='S:T',at=300,duration=200),
+        dict(type='cut',target='A:T',at=1100,duration=400)])
+    keys = []
+    with server(db) as api:
+        for delay, count in ((.75,1), (1.25,5)):
+            key = api('start', dict(mode='dv', scenario=s))['key']
+            keys.append(key)
+            while api('view')['view']['summary']['status'] == 'starting':
+                time.sleep(.01)
+            time.sleep(delay)
+            api('send', dict(key=key, count=count))
+            time.sleep(1.65-delay)
+            api('stop', dict(key=key))
+        url = 'compare?key=' + '&key='.join(keys)
+        a, b = api(url)['runs']
+        other = api(url + '&anchor=1')['runs']
+        print('First cut:', a['route'], b['route'], 'Second cut times:', [r['zero']+r['route'] for r in other])
+        assert a['route'] is None and b['route'] is None
+        assert [r['manualSends'][0]['count'] for r in (a,b)] == [1,5]
+        assert all(1100 <= r['zero']+r['route'] < 1500 for r in other)
+
+
 def main():
     db = Path.home() / 'performance.db'
     if '--long' not in sys.argv:
+        two_cuts(db)
         run(db, '20/60 control LS', graph(True), 20, .1)
         return
     run(db, 'DV', graph(False), 600, .25)

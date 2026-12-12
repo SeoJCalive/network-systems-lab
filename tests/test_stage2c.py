@@ -1,11 +1,14 @@
 import asyncio
+import json
 import sqlite3
+from unittest.mock import patch
 import tempfile
 import unittest
 from pathlib import Path
 
 from nw_sim.compare import compare, conditions
-from nw_sim.history import History, totals
+from nw_sim.history import History
+from nw_sim.history import totals
 from nw_sim.lab import Lab, Run
 from nw_sim.scenario import PRESETS, load, validate
 
@@ -38,6 +41,72 @@ class Boundaries(unittest.TestCase):
         db.close()
         self.assertEqual(History(self.path).view(r.key), before)
 
+    def test_v0_and_future(self):
+        self.h.db.close()
+        self.path.unlink()
+        db = sqlite3.connect(self.path)
+        db.executescript("""
+            CREATE TABLE runs(key TEXT PRIMARY KEY,created REAL,scenario TEXT,summary TEXT,batch TEXT);
+            CREATE TABLE events(run TEXT,i INTEGER,t INTEGER,kind TEXT,packet INTEGER,visible INTEGER,data TEXT,
+                                PRIMARY KEY(run,i)) WITHOUT ROWID;
+            CREATE TABLE checkpoints(run TEXT,i INTEGER,t INTEGER,state TEXT,PRIMARY KEY(run,i)) WITHOUT ROWID;
+        """)
+        info = dict(mode='dv', key='old', elapsed=100, status='finished')
+        db.execute('INSERT INTO runs VALUES (?,0,?,?,NULL)', ('old', json.dumps(self.s), json.dumps(info)))
+        e = dict(t=100, kind='deliver', node='T', path=['S','T'], ms=90, id=1)
+        db.execute("INSERT INTO events VALUES ('old',1,100,'deliver',1,1,?)", (json.dumps(e),))
+        db.execute("INSERT INTO checkpoints VALUES ('old',1,100,'{}')")
+        db.commit()
+        db.close()
+        h = History(self.path)
+        v = h.view('old', packet=1)
+        self.assertEqual((v['log'], v['summary']['deliver'], v['summary']['latency']), ([e], 1, 90))
+        self.assertNotIn('planned', v['summary'])
+        h.db.execute('PRAGMA user_version=1000')
+        h.db.close()
+        original = self.path.read_bytes()
+        with self.assertRaises(ValueError):
+            History(self.path)
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_parts_range_and_retention(self):
+        h = self.h
+        f = dict(type='pause', target='S', at=3000, duration=4000)
+        r = Run(self.s | dict(faults=[f]), 'ls', h)
+        for i in range(200):
+            r.end = i * 100
+            r.log('', 'slot', origin='manual', at=r.end, count=1)
+        r.status = 'finished'
+        h.finish(r.summary(), r.events.size)
+        cropped = conditions(h, r.key, 4000, 6000)
+        self.assertEqual(cropped['faults'], [f | dict(at=0, duration=2000)])
+        self.assertEqual(cropped['sends'][0], dict(at=0, count=1))
+        self.assertEqual(cropped['sends'][-1], dict(at=1900, count=1))
+        with patch('nw_sim.history.CHUNK_BYTES', 4096):
+            parts = [h.chunk(r.key)]
+            while parts[-1]['next'] < parts[-1]['total']:
+                parts.append(h.chunk(r.key, parts[-1]['next']))
+            self.assertTrue(all(len(json.dumps(p)) <= 4096 for p in parts))
+            for bad in (parts[0], parts[2], parts[1] | dict(digest='wrong')):
+                self.assertEqual(h.import_trace(parts[0]), [])
+                with self.assertRaises(ValueError):
+                    h.import_trace(bad)
+                self.assertEqual(len(list(h.records())), 1)
+            for p in parts[:-1]:
+                self.assertEqual(h.import_trace(p), [])
+            key, = h.import_trace(parts[-1])
+        self.assertEqual(list(h.events(key)), list(r.events))
+        busy = Run(self.s, 'ls', h)
+        with self.assertRaises(ValueError):
+            h.delete([key, busy.key])
+        self.assertEqual(h.get(key)[1]['status'], 'imported')
+        self.assertIsNone(h.storage()['days'])
+        h.db.execute('UPDATE runs SET created=0 WHERE key=?', (key,))
+        self.assertEqual(h.retention(1, None), [key])
+        h.db.execute('UPDATE runs SET size=2000000 WHERE key=?', (r.key,))
+        self.assertEqual(h.retention(None, 1), [r.key])
+        self.assertEqual([x['key'] for x in h.records()], [busy.key])
+
     def test_intervals(self):
         for key in ('a', 'b'):
             info = dict(mode='dv', key=key, elapsed=2000, status='finished')
@@ -52,6 +121,24 @@ class Boundaries(unittest.TestCase):
             self.h.finish(info | totals(events.state))
         self.assertEqual([r['route'] for r in compare(self.h, ['a','b'])['runs']], [None, None])
         self.assertEqual(compare(self.h, ['a','b'], 1)['runs'][0]['route'], 1)
+
+    def test_occurrence_bounds_and_signed_offsets(self):
+        for key in ('left', 'right'):
+            info = dict(key=key, mode='ls', elapsed=70000, status='finished', timing=1)
+            log = self.h.create(self.s, info)
+            f = dict(type='cut', target='A:T', fid=1)
+            log.append(dict(kind='fault', node='', t=490, fault=f))
+            log.append(dict(kind='applied', node='', t=500, fault=f))
+            log.append(dict(kind='route', node='S', t=521, occurred=495, path=['S','T']))
+            log.append(dict(kind='restore', node='', t=550, fault=f))
+            for i, (t, ms) in enumerate([(564,50),(576,60),(578,20),(590,70),(60000,100)], 1):
+                log.append(dict(kind='deliver', node='T', id=i, path=['S','T'], ms=ms, t=t, occurred=t))
+            self.h.finish(info | totals(log.state))
+        r = compare(self.h, ['left','right'])['runs'][0]
+        self.assertEqual(r['route'], -5)
+        points = self.h.points('left', 570, 59990)
+        self.assertEqual(sum(p['n'] for p in points), 3)
+        self.assertEqual((min(p['low'] for p in points), max(p['ms'] for p in points)), (20,70))
 
     def test_limits(self):
         validate(self.s | dict(duration=3600000))
@@ -71,6 +158,22 @@ class Boundaries(unittest.TestCase):
 
 
 class Restart(unittest.IsolatedAsyncioTestCase):
+    async def test_hour_start_and_missed_slots(self):
+        lab = Lab(':memory:')
+        self.addAsyncCleanup(lab.close)
+        for mode in ('ls', 'compare'):
+            lab.start(load(PRESETS / 'triangle.json') | dict(duration=3600000,interval=100), mode)
+            r = lab.runs[0]
+            while r.status == 'starting':
+                await asyncio.sleep(.01)
+            self.assertEqual(r.status, 'running')
+            r.next_send = r.elapsed - 250
+            r.wake.set()
+            await asyncio.sleep(.02)
+            self.assertGreaterEqual(len([e for e in r.events if e.get('reason') == 'late']), 2)
+            await lab.close()
+            self.assertFalse(any(x.processes for x in lab.runs))
+
     async def test_sink_dies_before_ack(self):
         lab = Lab(':memory:')
         self.addAsyncCleanup(lab.close)
