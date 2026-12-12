@@ -13,7 +13,10 @@ from urllib.parse import parse_qs, urlsplit
 from nw_sim.compare import compare, conditions
 from nw_sim.history import DEFAULT_DB
 from nw_sim.lab import LOCAL, Lab
-from nw_sim.scenario import PRESETS, load, require, validate
+from nw_sim.scenario import PRESETS, MODES, examples, load, require, validate
+from nw_sim.faults import FAULTS
+from nw_sim.routing import ROUTERS
+from nw_sim.metrics import METRICS
 
 STATIC = Path(__file__).parent / 'static'
 
@@ -23,15 +26,8 @@ class API:
         self.lab = Lab(path)
         self.presets = {name: load(PRESETS / f'{name}.json')
                         for name in ('triangle', 'dual', 'line', 'ring', 'mesh')}
-        self.examples = {
-            'triangle': validate(self.presets['triangle'] | dict(faults=[
-                dict(type='congestion', target='A:T', value=160, at=1500, duration=2500)])),
-            'line': validate(self.presets['line'] | dict(duration=None, faults=[
-                dict(type='loss', target='Monitor:R2', ackOnly=True, value=100, at=1000, duration=2400)])),
-            'dual': validate(self.presets['dual'] | dict(duration=None, routing='fixed', faults=[
-                dict(type='pause', target='R1', at=2000, duration=2500),
-                dict(type='cut', target='R1:R2', at=6000, duration=2000)])),
-        }
+        self.catalog = examples()
+        self.examples = {k: entry['scenario'] for k, entry in self.catalog.items()}
 
     async def request(self, path, query, body):
         lab = self.lab
@@ -43,13 +39,25 @@ class API:
                 return validate(body)
             if path == '/api/import':
                 require(not busy, '실행을 마친 뒤 기록을 가져오세요.')
-                return dict(keys=history.import_trace(body.get('trace')))
+                keys = history.import_trace(body.get('trace'))
+                if keys:
+                    history.prune()
+                return dict(keys=keys)
+            if path in ('/api/delete', '/api/retention'):
+                require(not busy, '실행을 마친 뒤 기록을 정리하세요.')
+                if path == '/api/delete':
+                    history.delete(body.get('keys'))
+                else:
+                    history.retention(body.get('days'), body.get('mib'))
+                if any(not history.db.execute('SELECT 1 FROM runs WHERE key=?', (r.key,)).fetchone() for r in lab.runs):
+                    lab.runs = []
+                return dict(ok=True)
             if path in ('/api/start', '/api/relaunch'):
                 if path == '/api/relaunch':
                     require(lab.runs and body.get('key') == lab.runs[0].key and not lab.comparing,
                             '실행이 바뀌었습니다.')
                     validate(body.get('scenario'))
-                    require(body.get('mode') in ('fixed', 'dv', 'ls'), '라우팅 방식을 선택하세요.')
+                    require(body.get('mode') in MODES, '라우팅 방식을 선택하세요.')
                     await lab.close()
                 lab.start(body.get('scenario'), body.get('mode'), body.get('repetitions', 1))
                 return dict(ok=True, key=lab.runs[0].key, batch=lab.runs[0].batch)
@@ -72,6 +80,11 @@ class API:
             else:
                 raise ValueError('Unknown command')
             return {'ok': True}
+        if path == '/api/catalog':
+            return dict(modes={k: dict(label=m.label, columns=m.columns, reason=m.reason) for k, m in ROUTERS.items()},
+                        faults={k: rule.public() for k, rule in FAULTS.items()},
+                        metrics={k: dict(label=m.label, unit=m.unit) for k, m in METRICS.items()},
+                        examples={k: dict(name=d['name'], description=d['description']) for k, d in self.catalog.items()})
         if path == '/api/presets':
             return self.presets
         if path == '/api/examples':
@@ -80,40 +93,61 @@ class API:
             return query.get(name, [default])[0]
 
         key = param('key')
+        if path != '/api/state':
+            current = next((r for r in lab.runs if r.status in ('running', 'draining', 'starting')),
+                           lab.runs[-1] if lab.runs else None)
+            live = current.summary() if current and key in (None, current.key) else None
+            result = dict(busy=busy, group=lab.runs[0].key if current else None,
+                          batch=current.batch if current else None, progress=[r.status for r in lab.runs])
+            if history.path == ':memory:':
+                return self.read(history, path, query, live, result)
+            return await asyncio.to_thread(history.read, self.read, path, query, live, result)
+        snapshots = []
+        for r in lab.runs:
+            offset = int(query.get(r.key, ['0'])[0])
+            require(0 <= offset <= len(r.events), 'Invalid event offset')
+            snapshots.append((r.summary(), r.scenario, len(r.events), offset))
+        if history.path == ':memory:':
+            return self.incremental(history, snapshots, busy)
+        return await asyncio.to_thread(history.read, self.incremental, snapshots, busy)
+
+    @staticmethod
+    def incremental(history, snapshots, busy):
+        batches = []
+        for summary, scenario, count, offset in snapshots:
+            rows = history.db.execute('SELECT data FROM events WHERE run=? AND i>? AND i<=? ORDER BY i LIMIT 2000',
+                                      (summary['key'], offset, count))
+            batches.append(dict(summary=summary, scenario=scenario, count=count,
+                                events=[json.loads(data) for data, in rows]))
+        return dict(runs=batches, busy=busy)
+
+    @staticmethod
+    def read(history, path, query, live, result):
+        def param(name, default=None):
+            return query.get(name, [default])[0]
+
+        key = param('key')
         if path == '/api/history':
-            return dict(records=list(history.records(int(param('offset', 0)))))
+            return dict(records=list(history.records(int(param('offset', 0)))), storage=history.storage())
         if path == '/api/export':
-            return history.export([key])
+            return history.chunk(key, int(param('part', 0)))
         if path == '/api/conditions':
-            return conditions(history, key)
+            return conditions(history, key, int(param('from', 0)), int(param('to')) if param('to') else None)
         if path == '/api/compare':
             keys = query.get('key', [])
             if param('batch'):
                 keys = [r['key'] for r in history.records(batch=param('batch')) if r['status'] == 'finished']
-            require(not param('batch') or len(keys) >= 3, '비교를 마친 기록이 부족합니다.')
+            require(not param('batch') or len(keys) >= len(MODES), '비교를 마친 기록이 부족합니다.')
             require(param('batch') or len(keys) == 2, '비교할 기록 두 개를 선택하세요.')
             return compare(history, keys, int(param('anchor', 0)))
-        if path == '/api/view':
-            current = next((r for r in lab.runs if r.status in ('running', 'draining', 'starting')),
-                           lab.runs[-1] if lab.runs else None)
-            live = current if current and key in (None, current.key) else None
-            result = dict(busy=busy, group=lab.runs[0].key if current else None,
-                          batch=current.batch if current else None,
-                          progress=[r.status for r in lab.runs])
-            if not key and not current:
-                return result
-            limit = int(param('limit', 80))
-            require(1 <= limit <= 100000, '조회 범위를 확인하세요.')
-            return dict(result, view=history.view(key or current.key, int(param('at')) if param('at') else None,
-                                               int(param('packet', 0)), limit, live))
-        require(path == '/api/state', 'Unknown resource')
-        batches = []
-        for r in lab.runs:
-            offset = int(query.get(r.key, ['0'])[0])
-            require(0 <= offset <= len(r.events), 'Invalid event offset')
-            batches.append(dict(summary=r.summary(), scenario=r.scenario, count=len(r.events),
-                                events=r.events[offset:offset + 2000]))
-        return {'runs': batches, 'busy': bool(lab.task and not lab.task.done())}
+        require(path == '/api/view', 'Unknown resource')
+        if not key and not live:
+            return result
+        limit = int(param('limit', 80))
+        require(1 <= limit <= 100000, '조회 범위를 확인하세요.')
+        window = (int(param('from')), int(param('to'))) if param('from') and param('to') else None
+        return dict(result, view=history.view(key or live['key'], int(param('at')) if param('at') else None,
+                                               int(param('packet', 0)), limit, live, window))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -159,7 +193,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             req = self.server.api.request(url.path, parse_qs(url.query), body)
             result = asyncio.run_coroutine_threadsafe(req, self.server.loop).result(timeout=120)
-            self.reply(200, json.dumps(result).encode())
+            self.reply(200, json.dumps(result, separators=(',', ':')).encode())
         except sqlite3.Error:
             self.reply(500, json.dumps({'error': '기록 저장소를 확인하세요.'}).encode())
         except (ValueError, RecursionError) as exc:

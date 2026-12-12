@@ -152,7 +152,14 @@ th:last-child, td:last-child { text-align: right; padding-right: 0; }
 .observing .link.side:not(.west) .fault { left: 100%; transform: translateX(-28%); }
 .observing .link.side.west .fault { left: 0; transform: translateX(-72%); }
 .event button[data-time] { text-align: left; text-decoration: none; }
-#plot { position: relative; margin: 12px 20px 36px 82px; font-size: 12px; }
+#plot { position: relative; margin: 12px 20px 36px 82px; font-size: 12px; user-select: none; }
+#history .zoom { gap: 6px; margin: 6px 0 12px; }
+.zoom button { font-size: 13px; min-height: 32px; padding: 4px 7px; }
+#selection { position: absolute; inset-block: 0; border: 1px dashed; background: rgb(0 0 0 / 9%); pointer-events: none; }
+#bands .lane { position: absolute; right: calc(100% + 8px); white-space: nowrap; }
+#scheduleList button { min-height: 22px; border: 0; text-decoration: underline; padding: 0 2px; }
+#plot.pan #scrub { cursor: grab; }
+#plot.pan #scrub:active { cursor: grabbing; }
 #plot b { position: absolute; right: calc(100% + 16px); white-space: nowrap; }
 #bands { position: relative; height: 30px; border-block: 1px solid #bbb; }
 #bands b { top: 6px; }
@@ -167,7 +174,7 @@ th:last-child, td:last-child { text-align: right; padding-right: 0; }
 #latency::after { content: ''; position: absolute; left: 0; width: 100%; border-top: 1px dotted #aaa; z-index: -1; }
 #latency svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
 #latency polyline { fill: none; stroke: black; vector-effect: non-scaling-stroke; }
-#latency path { stroke: black; stroke-width: 6; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+#latency path { stroke: black; stroke-width: 2; stroke-linecap: round; vector-effect: non-scaling-stroke; }
 #cursor { position: absolute; top: -4px; bottom: -3px; border-left: 1px solid; }
 #cursor::before { content: ''; position: absolute; left: -5px; border: 5px solid transparent; border-top-color: black; }
 #scrub { position: absolute; inset: 0 -8px; margin: 0; opacity: 0; padding: 0; width: calc(100% + 16px); max-width: none; height: 100%; cursor: ew-resize; touch-action: none; }
@@ -280,7 +287,11 @@ dialog h3 { font-size: 16px; margin: 16px 0 4px; }
 .actions { padding-block: 12px; justify-content: space-between; }
 .actions span { margin-left: auto; }
 .record { display: grid; grid-template-columns: 24px 1.4fr 1fr 1fr 1fr auto; padding: 14px 0; gap: 12px; align-items: center; border-bottom: 1px solid #aaa; font-size: 14px; }
+.retention { font-size: 14px; padding: 10px 0; border-block: 1px solid; }
+.retention input[type=number] { min-height: 32px; padding: 3px; width: 84px; }
+.retention small { margin-left: auto; }
 .record input { width: 18px; height: 18px; margin: 0; }
+.record .row { gap: 5px; }
 .record:has(:checked) { border-bottom: 2px solid; }
 .record small { font-size: 13px; margin-top: 4px; }
 .group { padding: 12px 0; border-block: 1px solid; }
@@ -292,11 +303,24 @@ dialog h3 { font-size: 16px; margin: 16px 0 4px; }
 .chart { position: relative; height: 76px; margin: 10px 28px 23px 52px; border-left: 1px solid; border-block: 1px solid #aaa; }
 .chart svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .chart polyline, .chart path { vector-effect: non-scaling-stroke; fill: none; stroke: black; }
-.chart path { stroke-width: 5; stroke-linecap: round; }
+.chart path { stroke-width: 2; stroke-linecap: round; }
+#content .chart button { position: absolute; transform: translate(-50%,-50%); width: 10px; height: 10px; padding: 0; min-height: 0; border: 0; background: transparent; }
+#content .chart button:hover { outline: 1px solid; }
+.chart i { pointer-events: none; }
 .chart span, .chart small, .chart i { position: absolute; white-space: nowrap; font-size: 12px; }
 .chart i { height: 100%; border-left: 1px dashed; }
 .chart span { right: calc(100% + 5px); top: -8px; }
 .chart small { top: 100%; transform: translateX(-50%); }
+.load, .trialLoads > div { display: flex; align-items: center; justify-content: space-evenly; flex-wrap: wrap; gap: 5px; padding-block: 6px; }
+.load span { display: grid; text-align: center; }
+.load b { font-size: 18px; }
+.trialLoads { max-height: 320px; overflow: auto; font-size: 14px; }
+.trialLoads > div { border-top: 1px solid; }
+@media (max-width: 630px) {
+  .load { display: grid; }
+  .load span { grid-template-columns: auto auto; column-gap: 4px; align-items: center; }
+  .load small { grid-column: 1 / -1; }
+}
 .changes { max-height: 92px; overflow-y: auto; }
 .changes button { display: block; border: none; padding: 2px 0; min-height: 24px; margin: auto; }
 .note { font-size: 13px; margin-top: 16px; }

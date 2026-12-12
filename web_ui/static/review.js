@@ -1,13 +1,25 @@
 import { states, seconds, pathText, targetText, faultText } from './copy.js';
 
 const $ = (id) => document.getElementById(id);
-const modes = { fixed: '고정 경로', dv: '거리 벡터', ls: '링크 상태' };
+import { modes, catalog } from './copy.js';
 const ms = (value, fallback = '없음') => value == null ? fallback : `${+value.toFixed(2)} ms`;
 const when = (r) => new Date(r.created * 1000).toLocaleString('ko-KR', { hour12: false });
 const fault = (f) => `${targetText(f.target)} · ${faultText(f)}`;
-const recovery = (r) => ms(r.recovery, !r.opportunities ? '측정 불가 · 전송 없음' : '도착 없음');
-const metrics = { deliver: '고유 도착', send: '전송', latency: '평균 지연 (ms)', retry: '재전송', drop: '버림',
-  overflow: '큐 초과', routeChanges: '출발지 경로 변경', recovery: '첫 도착까지 (ms)' };
+const recovery = (r) => !r.opportunities ? '측정 불가 · 전송 없음' : r.overlap ? '원인 구분 불가' : ms(r.recovery, '도착 없음');
+const change = (r, key) => r.overlap ? '원인 구분 불가' : ms(r[key], '변경 없음');
+const rate = (r) => r.send ? `${(r.deliver * 100 / r.send).toFixed(1)}%` : '측정 불가';
+function load(r) {
+  return ['planned','dispatch','send','deliver'].map((k) =>
+    `<span>${catalog.metrics[k].label}<b>${r[k] ?? '기록 없음'}</b><small>${r.rates[k] == null ? '—' : r.rates[k] + '건/초'}</small></span>`).join(' → ');
+}
+function interval(r) {
+  const plan = r.intervals.map((x) => x.interval ? `${x.interval} ms` : '중단').join(' → ') || (r.scenario.sends ? '예약' : '수동');
+  return `계획 ${plan} · 실제 중앙값 ${ms(r.medianGap,'측정 불가')} · 최대 ${ms(r.maxGap,'측정 불가')}`;
+}
+function missing(r) {
+  return r.planned == null ? '기록 없음' : `${r.planned-r.send}건 · 시각 지남 ${r.misses.late || 0} · 출발 중지 ${r.misses.source || 0} · 지시 후 미송신 ${r.dispatch-r.send}`;
+}
+
 
 export function download(name, data) {
   const a = document.createElement('a');
@@ -17,14 +29,16 @@ export function download(name, data) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+const size = (bytes) => bytes == null ? '기록 없음' : bytes < 1048576 ? `${Math.ceil(bytes / 1024)} KiB` : `${(bytes / 1048576).toFixed(1)} MiB`;
+
 function record(r) {
   return `<div class="record"><input type="checkbox" aria-label="${when(r)} 비교 선택" value="${r.key}">
     <div><b>${r.source} → ${r.sink} · ${modes[r.mode]}</b><small>${when(r)}</small>${r.recordingError != null ? `기록 중단 ${seconds(r.recordingError)}초` : ''}</div>
     <div>노드 ${r.nodes} · 링크 ${r.links}<small>${states[r.status]} · ${seconds(r.elapsed)}초</small></div>
     <div>도착 ${r.deliver ?? '—'} / ${r.send ?? '—'}<small>평균 지연 ${ms(r.latency, '—')}</small></div>
-    <div>재전송 ${r.retry ?? '—'}<small>버림 ${r.drop ?? '—'}</small></div>
+    <div>약 ${size(r.size)}<small>재전송 ${r.retry ?? '—'} · 버림 ${r.drop ?? '—'}</small></div>
     <div class="row"><button data-open="${r.key}">기록 열기</button><button data-copy="${r.key}">조건 복사</button>
-      <button data-export="${r.key}">내보내기</button></div></div>`;
+      <button data-export="${r.key}">내보내기</button><button data-delete="${r.key}" ${['starting','running','draining'].includes(r.status) ? 'disabled' : ''}>삭제</button></div></div>`;
 }
 
 function table(rows) {
@@ -33,7 +47,7 @@ function table(rows) {
 }
 
 function differences(runs) {
-  const conditions = runs.map(({ scenario: s, manual }) => ({
+  const conditions = runs.map(({ scenario: s, manual, manualSends, intervals, timing }) => ({
     '전송 구간': `${s.source} → ${s.sink}`,
     '노드': s.nodes.map((n) => n.id).sort().join(', '),
     '링크': s.links.map((l) => `${l.a}–${l.b} ${l.ms} ms${l.control ? ' (제어 포함)' : ''}`).sort().join(', '),
@@ -42,7 +56,9 @@ function differences(runs) {
     '전송': s.sends ? s.sends.map((x) => `${seconds(x.at)}초 × ${x.count}`).join(', ') || '없음'
       : s.duration ? `${s.interval} ms마다` : '수동',
     '장애 예약': s.faults.map((f) => `${fault(f)} · ${seconds(f.at)}초부터 ${seconds(f.duration)}초`).join(', ') || '없음',
-    '즉시 적용': manual.map((f) => `${fault(f)} · ${seconds(f.at)}초`).join(', ') || '없음',
+    '수동 발송': !timing ? '기록 없음' : manualSends.map((x) => `${seconds(x.at)}초 × ${x.count}건`).join(', ') || '없음',
+    '반복 조작': intervals.map((x) => `${seconds(x.at)}초 ${x.interval ? x.interval+' ms마다' : '중단'}`).join(', ') || '없음',
+    '즉시 적용': manual.map((f) => `${fault(f)} · ${seconds(f.at)}초${f.end == null ? '' : '–'+seconds(f.end)+'초'}`).join(', ') || '없음',
   }));
   return Object.keys(conditions[0]).filter((k) => conditions[0][k] !== conditions[1][k]).map((k) =>
     [k, ...conditions.map((c) => String(c[k]).length > 100 ? `<details><summary>${c[k].slice(0, 66)}…</summary>${c[k]}</details>` : c[k])]);
@@ -58,20 +74,27 @@ function pair(runs, aligned) {
     const points = r.series.map((e) => `${x(e.t)},${100 - e.ms * 100 / top}`);
     const ticks = [low, 0, high].filter((t, i) => i !== 1 || (x(t) > 12 && x(t) < 88));
     return `<div class="chart"><span>${top} ms</span><svg viewBox="0 0 100 100" preserveAspectRatio="none">
-      <polyline points="${points.join(' ')}"/><path d="${points.map((p) => `M${p}h0`).join('')}"/></svg>
+      <polyline points="${points.join(' ')}"/><path d="${points.map((p,i) => `M${p}v${(r.series[i].ms-r.series[i].low)*100/top}`).join('')}"/></svg>
+      ${r.series.map(p => `<button data-open="${r.key}" data-trace="${p.id}" style="left:${x(p.t)}%;top:${100-p.ms*100/top}%" title="${seconds(p.t)}초 · ${p.n}건 · ${p.low}–${p.ms} ms · 최대 지연 #${p.id}" aria-label="최대 지연 #${p.id} 열기"></button>`).join('')}
       <i style="left:${x(0)}%"></i>${ticks.map((t) => `<small style="left:${x(t)}%">${+(t / 1000).toFixed(2)}초</small>`).join('')}</div>`;
   }
   const row = (name, fn) => [name, ...runs.map(fn)];
   const changes = differences(runs);
-  return `<h3>달라진 조건</h3>${table([row('기록', (r) => `<button data-open="${r.key}">${r.scenario.source} → ${r.scenario.sink} · ${modes[r.mode]} 열기</button>`),
-    ...changes])}${changes.length ? '' : runs[0].mode === runs[1].mode ? '시작 조건이 같습니다.' : '라우팅만 다릅니다.'}
+  const different = runs[0].send !== runs[1].send || runs[0].rates.send !== runs[1].rates.send;
+  return `${table([row('발송과 도착 · 건', (r) => `<button data-open="${r.key}">${r.scenario.source} → ${r.scenario.sink} · ${modes[r.mode]} 열기</button><div class="load">${load(r)}</div>`),
+    row('발송 간격', interval), row('누락', missing),
+    row('전달률', (r) => `<b>${rate(r)}</b>${different ? ' · 발송량 다름' : ''}`)])}
+    <h3>달라진 조건</h3>${changes.length ? table(changes) : runs[0].mode === runs[1].mode ? '시작 조건이 같습니다.' : '라우팅만 다릅니다.'}
     <h3>도착 지연 · ${aligned ? '장애 적용 확인이 0초' : '공통 장애 없음 · 실행 시작이 0초'}</h3>
     ${table([row('지연 (ms)', plot), ...(aligned ? [row('적용 시각', (r) => `${seconds(r.zero)}초`),
-      row('이웃 단절 감지', (r) => ms(r.detection)), row('출발지 경로 변경', (r) => ms(r.route)),
-      row('장애 후 전송 → 첫 도착', (r) => recovery(r) + (r.arrival ? ` · #${r.arrival}` : ''))] : []),
-      row('출발지 경로', (r) => `<div class="changes">${r.changes.map((e) => `<button data-open="${r.key}" data-at="${r.zero + e.t}">${seconds(e.t)}초　${pathText(e.path)}</button>`).join('') || '경로 없음'}</div>`),
+      row('이웃 단절 감지', (r) => change(r,'detection')), row('출발지 경로 변경', (r) => change(r,'route')),
+      row('장애 후 전송 → 첫 도착', (r) => recovery(r) + (r.arrival ? ` · <button data-open="${r.key}" data-trace="${r.arrival}">#${r.arrival}</button>` : '')),
+      row('해제 후 경로 변경', (r) => r.restored ? change(r.restored,'route') : '측정 불가')] : []),
+      row('출발지 경로', (r) => `<div class="changes">${r.changes.map((e) => `<button data-open="${r.key}" data-at="${e.received}">${seconds(e.t)}초　${pathText(e.path)}</button>`).join('') || '경로 없음'}</div>`),
     ])}
     <h3>전체 결과</h3>${table([row('고유 도착 / 전송', (r) => `<b>${r.deliver} / ${r.send}</b>`),
+      ...Object.entries(catalog.metrics).filter(([key]) => !['planned','dispatch','skipped','send','deliver','latency','retry','redelivery','drop','overflow','routeChanges','unfinished','recovery'].includes(key))
+        .map(([key, meta]) => row(meta.label, r => r[key] == null ? '기록 없음' : `${r[key]}${meta.unit}`)),
       row('평균 지연', (r) => ms(r.latency, '측정 불가')), row('재전송 · 재전달', (r) => `${r.retry} · ${r.redelivery}`),
       row('버림 · 큐 초과', (r) => `${r.drop} · ${r.overflow}`), row('경로 변경 · 미완료', (r) => `${r.routeChanges} · ${r.legacy ? '기록 없음' : r.unfinished}`)])}`;
 }
@@ -79,11 +102,14 @@ function pair(runs, aligned) {
 function trials({ runs, spread, faults }) {
   const first = runs[0].scenario;
   const names = Object.keys(spread);
-  const rows = Object.entries(metrics).map(([key, label]) => [label, ...names.map((mode) => {
+  const rows = Object.entries(catalog.metrics).map(([key, { label, unit }]) => [`${label} (${unit})`, ...names.map((mode) => {
     const m = spread[mode][key];
     return !m ? '측정 불가' : `<b>${+m.median.toFixed(2)}</b>　${m.low}–${m.high}${m.n < runs.length / names.length ? ` (${m.n}회)` : ''}`;
   })]);
-  return `<p>${first.source} → ${first.sink} · 노드 ${first.nodes.length} · 링크 ${first.links.length} · 시드 ${first.seed} · ${seconds(first.duration)}초씩 · ${first.sends ? '예약 전송' : `${first.interval} ms마다 전송`}</p>
+  const different = new Set(runs.map(r => r.send)).size > 1;
+  return `<div class="trialLoads">${runs.map((r,i) => `<div><b>${Math.floor(i/names.length)+1}회 · ${modes[r.mode]}</b>
+    <div class="load">${load(r)}</div><span>${rate(r)}${different ? ' · 발송량 다름' : ''}<br>${interval(r)}<br>${missing(r)}</span></div>`).join('')}</div>
+    <p>${first.source} → ${first.sink} · 노드 ${first.nodes.length} · 링크 ${first.links.length} · 시드 ${first.seed} · ${seconds(first.duration)}초씩 · ${first.sends ? '예약 전송' : `${first.interval} ms마다 전송`}</p>
     <h3>전체 결과 · 중앙값과 범위</h3>${table([['방식', ...names.map((n) => modes[n])], ...rows])}
     <h3>회차별 기록</h3><div class="trials">${runs.map((r, i) => `<div><button data-open="${r.key}">${Math.floor(i / 3) + 1}회 · ${modes[r.mode]}</button>
       <span>도착 ${r.deliver} / ${r.send}　${ms(r.latency, '—')}</span><span>재전송 ${r.retry} · 버림 ${r.drop}</span>
@@ -105,9 +131,14 @@ export function review(api, open, copy) {
     show('실행 기록');
     try {
       offset = page;
-      const { records } = await api(`history?offset=${page}`);
-      content.innerHTML = `<div class="row actions"><button id="import">기록 가져오기</button>
-        <span id="choice"></span><button id="compare">선택 비교</button></div>
+      const { records, storage } = await api(`history?offset=${page}`);
+      content.innerHTML = `<div class="row actions"><b>DB와 보조 파일 ${size(storage.bytes)}</b>
+        <button id="import">기록 가져오기</button><span id="choice"></span>
+        <button id="compare">선택 비교</button><button id="removeRecords">선택 삭제</button></div>
+        <div class="row retention"><label><input type="checkbox" id="retain" ${storage.days || storage.mib ? 'checked' : ''}> 자동 정리</label>
+          <label>보존 기간 <input type="number" id="days" min="1" placeholder="제한 없음" value="${storage.days ?? ''}"> 일</label>
+          <label>기록 용량 <input type="number" id="mib" min="1" placeholder="제한 없음" value="${storage.mib ?? ''}"> MiB</label>
+          <button id="saveRetention">저장</button><small>기간이나 추정 용량을 넘으면 오래된 종료 기록부터 삭제합니다.</small></div>
         <div id="recordsList">${records.map((r, i) => (r.batch && records[i - 1]?.batch !== r.batch
           ? `<div class="group"><button data-batch="${r.batch}">세 방식 결과 보기</button></div>` : '') + record(r)).join('') || '아직 실행 기록이 없습니다.'}</div>
         <div class="row pages">${page ? '<button id="prev">이전</button>' : ''}${records.length === 50 ? '<button id="next">다음</button>' : ''}</div>`;
@@ -115,13 +146,14 @@ export function review(api, open, copy) {
     } catch (e) { error(e); }
   }
   function select() {
-    for (const box of content.querySelectorAll('input')) {
+    for (const box of content.querySelectorAll('.record input')) {
       box.checked = chosen.has(box.value);
-      box.disabled = !box.checked && chosen.size === 2;
+
     }
-    $('choice').textContent = chosen.size === 2 ? '선택을 바꾸려면 체크를 해제하세요.' : '기록 두 개를 선택하세요.';
+    $('choice').textContent = chosen.size ? `${chosen.size}개 선택` : '두 기록을 선택하면 비교할 수 있습니다.';
+    $('removeRecords').disabled = !chosen.size;
     $('compare').disabled = chosen.size !== 2;
-    $('compare').textContent = `선택 비교 (${chosen.size}/2)`;
+
   }
   async function compare(params, index = 0) {
     query = params;
@@ -137,28 +169,61 @@ export function review(api, open, copy) {
   }
   $('closeReview').onclick = () => dialog.close();
   $('traceFile').onchange = async (e) => {
-    const file = e.target.files[0];
+    const files = [...e.target.files].sort((a,b) => a.name.localeCompare(b.name));
     e.target.value = '';
-    if (!file) return;
+    if (!files.length) return;
     try {
-      await api('import', { trace: JSON.parse(await file.text()) });
+      let keys;
+      for (const file of files) {
+        ({ keys } = await api('import', { trace: JSON.parse(await file.text()) }));
+      }
+      if (!keys.length) throw Error('다음 조각을 선택하세요.');
       await list();
     } catch (err) { error(err); }
   };
   content.onchange = ({ target }) => {
     if (target.id === 'anchor') return compare(query, +target.value);
+    if (!target.closest('.record')) return;
     if (target.checked) chosen.add(target.value);
     else chosen.delete(target.value);
     select();
   };
   content.onclick = async ({ target }) => {
     const d = target.dataset;
-    if (d.open || d.copy) {
+    if (d.delete || target.id === 'removeRecords' || target.id === 'saveRetention') {
+      try {
+        if (target.id === 'saveRetention') {
+          const on = $('retain').checked;
+          const days = on && +$('days').value || null, mib = on && +$('mib').value || null;
+          if (on && !days && !mib) throw Error('기간이나 용량을 입력하세요.');
+          if (on && !confirm('기준을 넘는 종료 기록이 지금부터 삭제됩니다. 계속할까요?')) return;
+          await api('retention', { days, mib });
+        } else {
+          const keys = d.delete ? [d.delete] : [...chosen];
+          if (!confirm(`종료 기록 ${keys.length}개를 삭제할까요? 되돌릴 수 없습니다.`)) return;
+          await api('delete', { keys });
+        }
+        chosen.clear();
+        await list();
+      } catch (e) { error(e); }
+    } else if (d.open || d.copy) {
       dialog.close();
       if (d.copy) copy(d.copy);
-      else open(d.open, d.at == null ? null : +d.at);
+      else open(d.open, d.at == null ? null : +d.at, +d.trace || null);
     } else if (d.export) {
-      try { download(`${d.export}.trace.json`, await api(`export?key=${d.export}`)); } catch (e) { error(e); }
+      try {
+        const part = +(d.part || 0);
+        const doc = await api(`export?key=${d.export}&part=${part}`);
+        const tag = doc.version === 2 ? '.' + String(part).padStart(10, '0') : '';
+        download(`${d.export}${tag}.trace.json`, doc);
+        if (doc.version === 2 && doc.next < doc.total) {
+          target.dataset.part = doc.next;
+          target.textContent = `다음 조각 (${Math.floor(doc.next * 100 / doc.total)}%)`;
+        } else {
+          delete target.dataset.part;
+          target.textContent = '내보내기';
+        }
+      } catch (e) { error(e); }
     } else if (d.batch) compare(`batch=${d.batch}`);
     else if (target.id === 'compare') compare('key=' + [...chosen].join('&key='));
     else if (target.id === 'import') $('traceFile').click();

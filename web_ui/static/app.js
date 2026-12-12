@@ -1,8 +1,8 @@
-import { states, kinds, faultText, pathText, targetText, seconds } from './copy.js';
+import { catalog, configure, modes, states, kinds, faultText, pathText, targetText, seconds } from './copy.js';
 import { edge, observe, packetTrace, activeFaults, affects } from './trace.js';
 import { review, download } from './review.js';
 import { nodeDetails, linkDetails } from './inspector.js';
-import { timeline, eventList } from './timeline.js';
+import { timeline, eventList, controls, windowQuery } from './timeline.js';
 import { topology } from './map.js';
 
 const $ = (id) => document.getElementById(id);
@@ -42,7 +42,7 @@ function scrub(t) {
   tool = first = null;
   poll();
 }
-$('scrub').oninput = (e) => scrub(+e.target.value);
+controls(scrub, () => poll(), copy);
 $('untrace').onclick = () => { packetId = null; poll(); };
 document.querySelector('main').addEventListener('click', (e) => {
   const button = e.target.closest('button');
@@ -115,7 +115,7 @@ function select(id) {
     $('name').value = n?.id || '';
     $('delay').value = l?.ms || '';
     $('remove').textContent = n ? '노드 삭제' : '링크 삭제';
-    const choices = group ? ['partition'] : n ? ['pause', 'down'] : ['cut', 'latency', 'loss', 'congestion'];
+    const choices = Object.keys(kinds).filter((k) => catalog.faults[k].target === (group ? 'group' : n ? 'node' : 'link'));
     $('type').replaceChildren(...choices.map((k) => new Option(kinds[k], k)));
     parameters();
   }
@@ -125,7 +125,7 @@ function select(id) {
 function validation() {
   if (!$('timeout').validity.valid) return 'ACK 대기: 50~20,000 ms';
   if (!$('seed').validity.valid) return '시드: 0~2147483647';
-  if (!$('end').validity.valid) return '종료: 1~120초 또는 빈칸';
+  if (!$('end').validity.valid) return '종료: 1~3,600초 또는 빈칸';
   if (s.duration && s.duration < lastPlan()) return '마지막 일정보다 늦게 종료하세요.';
   if (node(selected)) {
     const name = $('name').value.trim();
@@ -305,13 +305,13 @@ graph.onlostpointercapture = (e) => {
 
 function parameters() {
   const kind = $('type').value;
-  const loss = kind === 'loss';
-  $('valueField').hidden = !['loss', 'latency', 'congestion'].includes(kind);
-  $('parameter').textContent = loss ? '손실률' : kind === 'latency' ? '추가 지연' : '건당 처리 시간';
-  $('value').max = loss ? 100 : 2000;
-  $('value').value = loss ? 50 : 100;
-  $('unit').textContent = loss ? '%' : 'ms';
-  $('ackField').hidden = !loss;
+  const rule = catalog.faults[kind];
+  $('valueField').hidden = !rule.maximum;
+  $('parameter').textContent = rule.parameter;
+  $('value').max = rule.maximum;
+  $('value').value = Math.min(100, rule.maximum / 2);
+  $('unit').textContent = rule.unit;
+  $('ackField').hidden = !rule.ack;
   $('ackOnly').checked = false;
 }
 $('type').onchange = () => { parameters(); render(); };
@@ -326,7 +326,7 @@ $('inject').onclick = () => {
   const fault = { target: selected === partition ? groupMembers() : selected, type: $('type').value };
   if ($('when').value === 'plan') Object.assign(fault, { at: millis('at'), duration: millis('duration') });
   if (!$('valueField').hidden) fault.value = +$('value').value;
-  if (fault.type === 'loss') fault.ackOnly = $('ackOnly').checked;
+  if (catalog.faults[fault.type].ack) fault.ackOnly = $('ackOnly').checked;
   if (locked()) command('fault', { fault });
   else {
     remember();
@@ -367,7 +367,7 @@ function inspect(view, faults) {
   update('active', relevant.map((f) => {
     const target = f.type === 'partition' ? targetText(f.target) + ' · ' : '';
     const state = f.start == null ? '적용 중' : '적용됨';
-    const clear = f.type === 'down' ? '해제 · 재시작' : f.type === 'pause' ? '해제 · 재개' : '해제';
+    const clear = catalog.faults[f.type].clear;
     return `<p><b>${target}${faultText(f)} · ${state}</b>${f.duration ? `${seconds(f.at + f.duration)}초까지`
       : `<button data-clear="${f.fid}"${live() && !pending ? '' : ' disabled'}>${clear}</button>`}</p>`;
   }).join(''));
@@ -382,7 +382,7 @@ function inspect(view, faults) {
     else if (!$('valueField').hidden && !$('value').validity.valid) invalid = `1~${$('value').max} 사이의 정수를 입력하세요.`;
     else if (schedule && (!$('at').validity.valid || millis('at') <= (view?.summary.elapsed ?? -1))) invalid = '시작 시각을 확인하세요.';
     else if (schedule && s.duration && millis('at') + millis('duration') > s.duration) invalid = '실행 시간 안으로 정하세요.';
-    else if (schedule && s.faults.length >= 100) invalid = '장애 예약은 100개까지 가능합니다.';
+    else if (schedule && (view?.summary.reserved ?? s.faults.length) >= 100) invalid = '대기·진행 중인 예약은 100개까지 가능합니다.';
     else if (schedule && !$('duration').validity.valid) invalid = '기간은 0.001초 이상입니다.';
   }
   $('inject').disabled = !!invalid;
@@ -407,7 +407,7 @@ function render() {
   $('return').textContent = archive ? '작업대로' : busy ? '실시간으로' : '편집으로';
   document.querySelector('main').classList.toggle('observing', !!running);
   if (view) {
-    timeline(frame, past?.summary.elapsed, past?.horizon);
+    timeline(frame, past?.summary.elapsed, past?.horizon, view.arrivals);
     eventList(view, trace, eventLimit);
     $('scrub').disabled = !!pending || !!batchId;
   }
@@ -559,23 +559,26 @@ $('draft').onclick = () => {
     load(next.scenario, next.mode);
   }
 };
-function openRecord(key, at) {
+function openRecord(key, at, packet) {
   if (!archive) workspace = { scenario: s, mode };
   archive = key;
   cursor = at;
-  frame = packetId = past = null;
+  frame = past = null;
+  packetId = packet;
   eventLimit = 80;
   poll();
 }
-async function copy(key) {
+async function copy(key, range) {
   try {
-    const scenario = await api(`conditions?key=${key}`);
+    const query = range ? `&from=${range[0]}&to=${range[1]}` : '';
+    const scenario = await api(`conditions?key=${key}${query}`);
     if (busy) return;
     const previous = archive ? workspace : null;
     archive = past = cursor = null;
     if (previous) load(previous.scenario, previous.mode);
     remember();
     load(scenario);
+    if (range) notice(`${seconds(range[0])}–${seconds(range[1])}초를 0초부터 복사했습니다. 경계에 걸친 장애는 구간 안의 시간만 남겼습니다.`);
   } catch (e) { notice(e.message); }
 }
 const records = review(api, openRecord, copy);
@@ -612,10 +615,23 @@ async function poll(initial = false) {
   clearTimeout(timer);
   const ticket = ++request;
   try {
+    if (!catalog.modes) {
+      configure(await api('catalog'));
+      $('mode').replaceChildren(...Object.entries(modes).map(([k, name]) => new Option(name, k)));
+      $('trialOrder').textContent = Object.values(modes).join(' → ') + ' 순으로 같은 망과 시드, 일정을 씁니다.';
+      $('examples').replaceChildren(...Object.entries(catalog.examples).map(([key, { name, description }]) => {
+        const button = document.createElement('button'), label = document.createElement('b');
+        label.textContent = name;
+        button.dataset.example = key;
+        button.append(label, description);
+        return button;
+      }));
+    }
     presets ??= await api('presets');
     examples ??= await api('examples');
     const query = new URLSearchParams({ limit: eventLimit });
     if (archive) query.set('key', archive);
+    windowQuery(query, archive || frame?.summary.key);
     if (packetId) query.set('packet', packetId);
     if (cursor != null && frame && !busy) {
       query.set('key', frame.summary.key);
@@ -647,7 +663,8 @@ async function poll(initial = false) {
       frame = observe(state.view);
       if (batchId) progress = `${state.progress.indexOf(frame.summary.status) + 1}/${state.progress.length}`;
       if (changed) {
-        past = packetId = null;
+        past = null;
+        if (!archive) packetId = null;
         if (archive || initial || batchId || !s) load(frame.scenario, frame.summary.mode);
         if (batchId) cursor = null;
         if (archive) cursor ??= Math.max(0, frame.summary.elapsed - 1);
@@ -661,7 +678,7 @@ async function poll(initial = false) {
         past = observe(result.view);
         past.summary = { ...past.summary, elapsed: past.at, status: 'replay', repeat: null };
         past.horizon = horizon;
-        if (changed) timeline(frame);
+        if (changed && packetId) tab(true);
       }
       if (!past && frame.summary.repeat) {
         $('delivery').value = 'repeat';

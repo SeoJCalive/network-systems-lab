@@ -13,11 +13,7 @@
       <div class="row files">
         <button id="new">새 망</button>
         <button id="example" popovertarget="examples">예제 ▾</button>
-        <div id="examples" popover>
-          <button data-example="triangle"><b>직통과 경유</b>A – T 혼잡과 큐 초과</button>
-          <button data-example="line"><b>직선 중계</b>마지막 홉에서 ACK만 손실</button>
-          <button data-example="dual"><b>원본 이중 경로</b>R1 정지와 링크 단절</button>
-        </div>
+        <div id="examples" popover></div>
         <button id="open">망 열기</button><button id="save">망 저장</button>
         <input type="file" id="networkFile" accept=".json" hidden>
       </div>
@@ -59,16 +55,12 @@
             <label>도착<select id="sink"></select></label>
           </div>
           <label>라우팅
-            <select id="mode">
-              <option value="dv">거리 벡터</option>
-              <option value="ls">링크 상태</option>
-              <option value="fixed">고정 경로</option>
-            </select>
+            <select id="mode"></select>
           </label>
           <label>ACK 대기 <span><input id="timeout" type="number" min="50" max="20000" required /> ms</span></label>
           <label>시드 <input id="seed" type="number" min="0" max="2147483647" required></label>
           <label>재시작 시 <select id="remember"><option value="keep">처리 ID 유지</option><option value="reset">기억 초기화</option></select></label>
-          <label>종료 <span><input id="end" type="number" min="1" max="120" step="0.001" placeholder="수동 중지"> 초</span></label>
+          <label>종료 <span><input id="end" type="number" min="1" max="3600" step="0.001" placeholder="수동 중지"> 초</span></label>
           <div id="auto"></div>
           <button id="modes">세 방식 비교</button>
         </section>
@@ -134,7 +126,13 @@
       <section id="history" hidden>
         <section class="timeline" aria-label="시간축">
           <div class="row"><h2>시간축</h2><strong id="clock"></strong><span>점선 예약　실선 적용</span></div>
+          <div class="row zoom">
+            <button id="zoom" aria-pressed="true">드래그 확대</button><button id="pan" aria-pressed="false">이동</button>
+            <button id="fit">전체 보기</button><button id="earlier">이전 장애</button><button id="later">다음 장애</button>
+            <button id="clip">구간 복사</button>
+          </div>
           <div id="plot">
+            <div id="selection" hidden></div>
             <div id="bands"></div>
             <div id="latency"></div>
             <div id="cursor"></div>
@@ -152,12 +150,12 @@
     <dialog id="review" aria-labelledby="reviewTitle">
       <div class="row heading"><h2 id="reviewTitle">실행 기록</h2><button id="closeReview">닫기</button></div>
       <div id="reviewError" role="alert"></div><div id="content"></div>
-      <input id="traceFile" type="file" accept=".json" hidden>
+      <input id="traceFile" type="file" accept=".json" multiple hidden>
     </dialog>
     <dialog id="trials" aria-labelledby="trialTitle">
       <h2 id="trialTitle">세 방식 비교</h2>
-      <p>고정 경로 → 거리 벡터 → 링크 상태 순으로 같은 망과 시드, 일정을 씁니다.</p>
-      <label>실행 시간 <span><input id="trialEnd" type="number" min="1" max="120" step="0.001" required> 초</span></label>
+      <p id="trialOrder"></p>
+      <label>실행 시간 <span><input id="trialEnd" type="number" min="1" max="3600" step="0.001" required> 초</span></label>
       <label id="autoSend">전송 간격 <span><input id="trialInterval" type="number" min="100" max="10000" required> ms</span></label>
       <label>방식별 반복 <span><input id="trialsCount" type="number" min="1" max="10" required value="1"> 회</span></label>
       <p id="trialInfo"></p>

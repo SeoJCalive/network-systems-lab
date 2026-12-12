@@ -12,7 +12,7 @@ const labels = {
 const reasons = { loss: '손실', overflow: '큐 초과', closed: '연결 끊김', 'no route': '경로 없음' };
 
 function row(e, trace) {
-  let text = labels[e.kind];
+  let text = e.reason === 'late' ? '시각 지남 · 전송 건너뜀' : labels[e.kind];
   let where = e.node;
   if (e.fault) {
     where = targetText(e.fault.target);
@@ -26,7 +26,7 @@ function row(e, trace) {
   if (e.kind === 'retry') text = `재시도 ${e.attempt}`;
   if (e.kind === 'route') text = `경로 · ${pathText(e.path)}`;
   if (e.kind === 'drop') text = `${e.frame || ''} ${reasons[e.reason]}`;
-  return `<div class="event"><button data-time="${e.t}" title="이 시각 보기">${seconds(e.t)}초</button>
+  return `<div class="event"><button data-time="${e.t}" title="수신 ${seconds(e.t)}초로 이동">${seconds(e.occurred ?? e.t)}초</button>
     ${trace ? '' : `<span>${e.id ? packetButton(e.id) : ''}</span>`}<span>${where}</span><span>${text}</span></div>`;
 }
 
@@ -53,49 +53,129 @@ export function eventList(view, trace, limit) {
   if (changed) list.scrollTop = 0;
 }
 
-function schedule(entry) {
+function schedule(entry, clipped) {
   const { at, duration, start, end, missed, requested } = entry;
   const plan = duration ? `예약 ${seconds(at)}–${seconds(at + duration)}초` : '즉시';
   const actual = missed ? (entry.unconfirmed ? '적용 확인 전 종료' : '놓침') : start != null ? `적용 ${seconds(start)}${end != null ? '–' + seconds(end) : ''}초`
     : requested != null ? '적용 중' : '대기';
   const error = duration && start != null ? ` · 시작 ${start - at >= 0 ? '+' : ''}${start - at} ms` : '';
-  return `<div><b>${targetText(entry.target)} · ${faultText(entry)}</b><span>${plan}</span><span>${actual}${error}</span></div>`;
+  return `<div><button data-fault="${entry.fid}">${entry.fid}. ${targetText(entry.target)} · ${faultText(entry)}</button>
+    <span>${plan}</span><span>${actual}${error}${clipped ? ' · 일부만 복사' : ''}</span></div>`;
 }
 
-export function timeline(frame, cursor, elapsed = frame.summary.elapsed) {
+let range, run, all, faults, focus, gesture;
+const at = (f) => f.start ?? f.requested ?? f.at;
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+
+export function windowQuery(params, key) {
+  if (range && key === run) {
+    params.set('from', range[0]);
+    params.set('to', range[1]);
+  }
+}
+
+export function controls(scrub, reload, copy) {
+  const plot = $('plot'), slider = $('scrub');
+  function zoom(a, b, time) {
+    const span = Math.min(all, Math.max(1, Math.round(b-a)));
+    const start = clamp(Math.round(a), 0, all-span);
+    range = span === all ? null : [start, start+span];
+    if (time != null) scrub(time);
+    else reload();
+  }
+  function jump(f) {
+    focus = f.fid;
+    const start = at(f), duration = Math.max(1000, (f.end ?? start + (f.duration || 2000))-start);
+    zoom(start-duration, start+2*duration, start);
+  }
+  $('scheduleList').onclick = ({ target }) => {
+    const f = faults.find((x) => x.fid === +target.dataset.fault);
+    if (f) jump(f);
+  };
+  $('earlier').onclick = () => jump(faults[(Math.max(0, faults.findIndex(f => f.fid === focus)) - 1 + faults.length) % faults.length]);
+  $('later').onclick = () => jump(faults[(faults.findIndex(f => f.fid === focus) + 1) % faults.length]);
+  $('fit').onclick = () => { range = focus = null; reload(); };
+  $('clip').onclick = () => copy(run, range || [0, all]);
+  for (const id of ['pan', 'zoom']) $(id).onclick = () => {
+    plot.classList.toggle('pan', id === 'pan');
+    for (const key of ['pan','zoom']) $(key).setAttribute('aria-pressed', key === id);
+  };
+  slider.oninput = () => { if (!gesture) scrub(+slider.value); };
+  slider.onpointerdown = (e) => {
+    if (e.button || !e.isPrimary) return;
+    e.preventDefault();
+    slider.setPointerCapture(e.pointerId);
+    const { left, width } = plot.getBoundingClientRect();
+    const [a,b] = range || [0, all];
+    gesture = { left, width, a, b, x: e.clientX };
+  };
+  slider.onpointermove = (e) => {
+    if (!gesture) return;
+    const { x, left, width } = gesture;
+    const selection = $('selection');
+    selection.hidden = false;
+    selection.style.left = clamp(Math.min(x,e.clientX)-left,0,width) + 'px';
+    selection.style.width = Math.abs(clamp(e.clientX-left,0,width)-clamp(x-left,0,width)) + 'px';
+  };
+  slider.onpointercancel = () => { gesture = null; $('selection').hidden = true; };
+  slider.onpointerup = (e) => {
+    if (!gesture) return;
+    const { x, left, width, a, b } = gesture;
+    slider.onpointercancel();
+    const t = (pos) => Math.round(a + clamp((pos-left)/width,0,1)*(b-a));
+    if (Math.abs(x-e.clientX) < 5) return scrub(t(x));
+    if (plot.classList.contains('pan') || e.shiftKey) {
+      const shift = t(x)-t(e.clientX);
+      zoom(a+shift,b+shift);
+    } else zoom(t(Math.min(x,e.clientX)), t(Math.max(x,e.clientX)));
+  };
+}
+
+export function timeline(frame, cursor, elapsed = frame.summary.elapsed, arrivals = frame.arrivals) {
+  if (run !== frame.summary.key) {
+    run = frame.summary.key;
+    range = focus = null;
+  }
   const time = cursor ?? elapsed;
   $('clock').textContent = `${cursor == null ? '' : '다시 보기 · '}${seconds(time)}초`;
-  const scrub = $('scrub');
-  scrub.setAttribute('aria-valuetext', `${seconds(time)}초`);
-  // Keep the reference chart fixed while live observations continue in the background.
-  if (cursor != null) {
-    scrub.value = time;
-    $('cursor').style.left = `${time * 100 / scrub.max}%`;
-    return;
-  }
-  const faults = [...frame.faults.values()];
-  const span = faults.reduce((max, f) => f.duration ? Math.max(max, f.at + f.duration) : max, Math.max(1, elapsed));
-  const pct = (t) => `${t * 100 / span}%`;
-  const bar = (a, b, kind) => `<i class="${kind}" style="left:${pct(a)};width:${pct(b - a)}"></i>`;
-  scrub.max = span;
-  scrub.value = time;
+  faults = [...frame.faults.values()].sort((a,b) => at(a)-at(b));
+  all = faults.reduce((max, f) => f.duration ? Math.max(max, f.at+f.duration) : max, Math.max(1, elapsed));
+  const [left,right] = range || [0, all], span = right-left;
+  const pct = (t) => `${clamp((t-left)/span,0,1)*100}%`;
+  const slider = $('scrub');
+  slider.min = left;
+  slider.max = right;
+  slider.value = time;
+  slider.setAttribute('aria-valuetext', `${seconds(time)}초`);
+  $('cursor').hidden = time < left || time > right;
   $('cursor').style.left = pct(time);
-  $('bands').innerHTML = '<b>장애</b>' + faults.map((f) =>
-    `${f.duration ? bar(f.at, f.at + f.duration, 'plan') : ''}${f.start != null ? bar(f.start, f.end ?? elapsed, 'actual') : ''}`
-  ).join('');
-  const scheduleHtml = faults.reverse().map(schedule).join('') || '장애 없음';
-  if ($('scheduleList').innerHTML !== scheduleHtml) $('scheduleList').innerHTML = scheduleHtml;
-  const arrivals = frame.arrivals;
-  const chart = $('latency');
-  const key = `${frame.summary.key}:${frame.summary.deliver}`;
-  if (chart.dataset.series !== key) {
-    const top = Math.max(100, Math.ceil(arrivals.reduce((max, e) => Math.max(max, e.ms), 0) / 100) * 100);
-    const points = arrivals.map((e) => `${e.t},${100 - e.ms * 100 / top}`);
-    chart.innerHTML = `<b>지연 (ms)</b><span>${top}</span><span>${top / 2}</span><span>0</span>
-      <svg preserveAspectRatio="none" aria-hidden="true"><polyline points="${points.join(' ')}"/>
-        <path d="${points.map((p) => `M${p}h0`).join('')}"/></svg>`;
-    chart.dataset.series = key;
+  $('fit').disabled = !range;
+  $('earlier').disabled = $('later').disabled = !faults.length;
+  $('clip').disabled = !elapsed || right > elapsed || ['running','starting','draining'].includes(frame.summary.status);
+  $('clip').textContent = range ? `${+(span/1000).toFixed(3)}초 구간 복사` : '전체 복사';
+  const lanes = [], bands = [], rows = [], names = [];
+  for (const f of faults) {
+    const a = f.at ?? f.requested, end = f.duration ? a+f.duration : f.end ?? elapsed;
+    const b = Math.max(end, f.end ?? end);
+    if (a >= right || b <= left) continue;
+    let lane = lanes.findIndex((last) => last <= a);
+    if (lane === -1) lane = lanes.length;
+    lanes[lane] = b;
+    const bar = (x,y,kind) => `<i class="${kind}" style="top:${lane*24+(kind === 'plan' ? 4 : 12)}px;left:${pct(x)};width:${Math.max(0,Math.min(y,right)-Math.max(x,left))*100/span}%"></i>`;
+    if (f.duration) bands.push(bar(a,end,'plan'));
+    if (f.start != null) bands.push(bar(f.start,f.end ?? elapsed,'actual'));
+    names[lane] = names[lane] ? '장애' : `장애 ${f.fid}`;
+    rows.push(schedule(f,a < left || end > right));
   }
-  chart.querySelector('svg').setAttribute('viewBox', `0 0 ${span} 100`);
-  $('ticks').innerHTML = [0, .25, .5, .75, 1].map((f) => `<span>${+(span * f / 1000).toFixed(2)}초</span>`).join('');
+  $('bands').style.height = Math.max(26,lanes.length*24+2)+'px';
+  const labels = names.map((name,i) => `<span class="lane" style="top:${i*24+2}px">${name}</span>`);
+  $('bands').innerHTML = (range && lanes.length ? labels.join('') : '<b>장애</b>') + bands.join('');
+  const list = rows.join('') || '구간에 장애 없음';
+  if ($('scheduleList').innerHTML !== list) $('scheduleList').innerHTML = list;
+  const top = Math.max(100, Math.ceil(arrivals.reduce((max, e) => Math.max(max, e.ms), 0) / 100)*100);
+  const points = arrivals.map((e) => `${e.t},${100-e.ms*100/top}`);
+  $('latency').innerHTML = `<b>지연 (ms)</b><span>${top}</span><span>${top/2}</span><span>0</span>
+    <svg viewBox="${left} 0 ${span} 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${points.join(' ')}"/>
+    <path d="${points.map((p,i) => `M${p}v${(arrivals[i].ms-arrivals[i].low)*100/top}`).join('')}"/></svg>`;
+  $('ticks').innerHTML = [0,.25,.5,.75,1].map((p) => `<span>${+seconds(left+span*p)}초</span>`).join('');
 }
