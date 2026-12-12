@@ -30,7 +30,10 @@ class Run:
         self.ports = {}
         self.paused = set()
         self.active = []
-        self.scheduled = list(self.scenario['faults'])
+        self.scheduled = []
+        self.changes = {}
+        self.applied = set()
+        self.fault_id = 0
         self.manual = {}
         self.revision = 0
         self.configured = {}
@@ -46,6 +49,8 @@ class Run:
         self.counts = Counter()
         self.delivered = set()
         self.total_ms = 0
+        for fault in self.scenario['faults']:
+            self.schedule(fault)
 
     @property
     def elapsed(self):
@@ -70,12 +75,7 @@ class Run:
         counts = {k: self.counts[k] for k in ('send', 'deliver', 'ack', 'retry', 'duplicate',
                                               'exhausted', 'drop', 'control', 'redelivery')}
         mean = round(self.total_ms / len(self.delivered), 1) if self.delivered else None
-        faults = []
-        for target, f in self.manual.items():
-            applied = f in self.active
-            if ':' in target:
-                applied &= all(self.configured.get(n) == self.revision for n in target.split(':'))
-            faults.append(dict(f, applied=applied))
+        faults = [dict(f, applied=f['fid'] in self.applied) for f in self.manual.values()]
         return dict(key=self.key, mode=self.mode, status=self.status, elapsed=self.elapsed,
                     latency=mean, controller=os.getpid(), faults=faults, repeat=self.repeat, **counts)
 
@@ -85,6 +85,7 @@ class Run:
                 event = json.loads(line)
                 if event['kind'] == 'configured':
                     self.configured[name] = event['revision']
+                    self.confirm_changes()
                     continue
                 if event['kind'] == 'ready':
                     self.ready.add(name)
@@ -140,35 +141,71 @@ class Run:
             self.sequence += 1
             send(writer, dict(key=self.key, packet=self.sequence))
 
+    def identify(self, fault):
+        self.fault_id += 1
+        return dict(fault, fid=self.fault_id)
+
+    def schedule(self, fault):
+        entry = self.identify(fault)
+        self.scheduled.append(entry)
+        self.log('', 'plan', fault=entry)
+
     def inject(self, fault):
         require(self.status == 'running' and isinstance(fault, dict), 'No live run')
         if 'duration' in fault:
-            f = fault | {'at': self.elapsed}
+            now = self.elapsed
+            f = {'at': now, **fault}
             end = self.scenario['duration']
-            if end is not None and type(f['duration']) is int:
-                f['duration'] = min(f['duration'], end - f['at'])
+            if 'at' not in fault and end is not None and type(f['duration']) is int:
+                f['duration'] = min(f['duration'], end - now)
             validate_fault(self.scenario, f, timed=True)
-            require(len(self.scheduled) < 100, 'Too many scheduled faults')
-            self.scheduled.append(f)
+            require(f['at'] >= now, '시작 시각이 지났습니다.')
+            require(len(self.scheduled) < 100, '장애 예약은 100개까지 가능합니다.')
+            self.schedule(f)
             return
         validate_fault(self.scenario, fault)
-        target = fault['target']
-        require(isinstance(target, str), 'Select a node or link')
+        target = self.target_key(fault['target'])
         require(target not in self.manual, '먼저 이 대상의 장애를 해제하세요.')
-        self.manual[target] = dict(fault)
+        self.manual[target] = self.identify(fault)
+
+    @staticmethod
+    def target_key(target):
+        if isinstance(target, list) and all(isinstance(n, str) for n in target):
+            return tuple(sorted(target))
+        require(isinstance(target, str), 'Unknown target')
+        return target
 
     def clear(self, target):
-        require(isinstance(target, str) and target in self.manual, '해제할 장애가 없습니다.')
+        target = self.target_key(target)
+        require(target in self.manual, '해제할 장애가 없습니다.')
         del self.manual[target]
 
-    async def apply(self, active):
-        for f in self.active:
-            if f not in active:
+    def endpoints(self, f):
+        target = f['target']
+        if f['type'] == 'partition':
+            return {n for l in self.scenario['links'] if (l['a'] in target) != (l['b'] in target)
+                    for n in (l['a'], l['b'])}
+        return set(target.split(':')) if ':' in target else set()
+
+    def confirm_changes(self):
+        # Signals take effect in apply(); link profiles need acknowledgements from
+        # every affected endpoint. A newer revision includes earlier changes.
+        for fid, (f, restoring, endpoints, revision) in list(self.changes.items()):
+            if any(self.configured.get(n, 0) < revision for n in endpoints):
+                continue
+            del self.changes[fid]
+            if restoring:
+                self.applied.discard(fid)
                 self.log('', 'restore', fault=f)
+            else:
+                self.applied.add(fid)
+                self.log('', 'applied', fault=f)
+
+    async def apply(self, active):
+        self.revision += 1
         for f in active:
             if f not in self.active:
                 self.log('', 'fault', fault=f)
-        self.revision += 1
         down = {f['target'] for f in active if f['type'] == 'down'}
         pause = {f['target'] for f in active if f['type'] == 'pause'}
         for name, port in self.ports.items():
@@ -190,6 +227,16 @@ class Run:
                 self.log(name, 'resume')
             send(self.channels[name][0], dict(key=self.key, revision=self.revision,
                                               profiles=profiles(self.scenario, name, active)))
+        for f in self.active:
+            if f not in active:
+                if self.changes.pop(f['fid'], None):
+                    self.log('', 'missed', fault=f)
+                else:
+                    self.changes[f['fid']] = (f, True, self.endpoints(f), self.revision)
+        for f in active:
+            if f not in self.active:
+                self.changes[f['fid']] = (f, False, self.endpoints(f), self.revision)
+        self.confirm_changes()
         self.active = active
 
     async def execute(self):

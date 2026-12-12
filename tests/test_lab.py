@@ -104,6 +104,73 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
                 run.stop.set()
                 await self.until(lambda: run.status == 'stopped')
 
+    async def test_route_evidence_and_socket_endpoints(self):
+        for mode in ('fixed', 'dv', 'ls'):
+            with self.subTest(mode=mode):
+                run = await self.launch(load(PRESETS / 'triangle.json'), mode)
+
+                def table():
+                    return matching(run, kind='table', node='S')[-1]
+
+                await self.until(lambda: table()['path'] == ['S', 'A', 'T'] and len(table()['costs']) == 2)
+                self.assertEqual(table()['costs'], {'A': 20, 'T': 90})
+                sock = matching(run, kind='open', node='S', peer='A')[0]
+                other = matching(run, kind='open', node='A', peer='S')[0]
+                self.assertEqual((sock['local'], sock['remote']), (other['remote'], other['local']))
+                if mode == 'fixed':
+                    await self.until(lambda: table()['ready'] == [0, 1])
+                    self.assertEqual(table()['paths'], [['S', 'A', 'T'], ['S', 'T']])
+                elif mode == 'dv':
+                    await self.until(lambda: 'T' in table()['offers'])
+                    self.assertEqual(table()['offers']['A']['cost'], 20)
+                    self.assertEqual(table()['cost'], 40)
+                else:
+                    self.assertEqual(table()['database']['A']['T'], 20)
+                    self.assertEqual(table()['database']['T']['A'], 20)
+                run.inject(dict(type='cut', target='A:T'))
+                await self.until(lambda: table()['path'] == ['S', 'T'])
+                run.send_packets()
+                await self.until(lambda: matching(run, kind='deliver', path=table()['path']))
+                run.stop.set()
+                await self.until(lambda: run.status == 'stopped')
+
+    async def test_service_slots_pending_and_receipts(self):
+        s = load(PRESETS / 'triangle.json') | dict(timeout=3000)
+        s['links'].pop()
+        run = await self.launch(s, 'dv')
+        run.inject(dict(type='congestion', target='A:T', value=160))
+        await self.until(lambda: matching(run, kind='applied') and
+                         matching(run, kind='table', node='S')[-1].get('cost') == 200)
+        run.send_packets(5)
+        await self.until(lambda: matching(run, kind='drop', node='A', reason='overflow'))
+        full = matching(run, kind='queue', node='A', peer='T')[3]
+        self.assertEqual(full['slots'], [dict(frame='DATA', id=i) for i in range(1, 5)])
+        self.assertTrue(matching(run, kind='drop', node='A', reason='overflow', id=5))
+        self.assertEqual([e['id'] for e in matching(run, kind='pending', node='A', peer='T')], [1, 2, 3, 4, 5])
+        await self.until(lambda: len(matching(run, kind='settled', node='A')) == 4)
+        self.assertEqual(matching(run, kind='queue', node='A', peer='T')[-1]['slots'], [])
+        self.assertEqual([e['id'] for e in matching(run, kind='receive', node='T')], [1, 2, 3, 4])
+        self.assertEqual([e['id'] for e in matching(run, kind='ack', node='A')], [1, 2, 3, 4])
+        self.assertFalse(matching(run, kind='settled', node='A', id=5))
+
+    async def test_absolute_schedule_and_manual_partition(self):
+        run = await self.launch(load(PRESETS / 'triangle.json'), 'dv')
+        f = dict(type='pause', target='A', at=run.elapsed + 180, duration=220)
+        run.inject(f)
+        self.assertEqual(matching(run, kind='plan')[0]['fault']['at'], f['at'])
+        await self.until(lambda: matching(run, kind='restore'))
+        self.assertGreaterEqual(matching(run, kind='applied')[0]['t'], f['at'])
+        self.assertGreaterEqual(matching(run, kind='restore')[0]['t'], f['at'] + f['duration'])
+        with self.assertRaises(ValueError):
+            run.inject(f)
+        run.inject(dict(type='partition', target=['A', 'S']))
+        await self.until(lambda: run.summary()['faults'][0]['applied'])
+        self.assertTrue(matching(run, kind='close', node='T', peer='A'))
+        self.assertTrue(matching(run, kind='close', node='S', peer='T'))
+        self.assertFalse(matching(run, kind='close', node='S', peer='A'))
+        run.clear(['S', 'A'])
+        await self.until(lambda: matching(run, kind='table', node='S')[-1]['path'] == ['S', 'A', 'T'])
+
     async def test_sequential_comparison_isolated_logs_and_reaping(self):
         lab = Lab()
         self.addAsyncCleanup(lab.close)
