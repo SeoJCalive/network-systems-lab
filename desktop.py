@@ -31,8 +31,16 @@ def launch():
         try:
             if sys.argv[1:] == ['--headless']:
                 # Packaging smoke test: closing the input pipe stands in for closing the window.
-                print(url, flush=True)
-                sys.stdin.readline()
+                if sys.platform == 'win32':
+                    # Don't pass a pipe with a pending read to the spawned renderer.
+                    import os
+                    with os.fdopen(os.dup(0)) as lifetime, open(os.devnull) as empty:
+                        os.dup2(empty.fileno(), 0)
+                        print(url, flush=True)
+                        lifetime.readline()
+                else:
+                    print(url, flush=True)
+                    sys.stdin.readline()
             else:
                 window(url)
         finally:
