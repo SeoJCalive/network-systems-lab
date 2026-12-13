@@ -1,238 +1,42 @@
-"""English engine copy, with Korean translations applied at display boundaries."""
+"""Translate at display boundaries, leaving stored English diagnostics and codes stable."""
+import json
 import os
+from pathlib import Path
 import re
 
-KOREAN = {
-    "Select all chunks through the last one.": "마지막 조각까지 선택하세요.",
-    "Check the range to copy.": "복사할 구간을 확인하세요.",
-    "Specify an end time.": "끝 시각을 지정하세요.",
-    "Select different records.": "서로 다른 기록을 선택하세요.",
-    "Select a fault.": "장애를 선택하세요.",
-    "Distance vector (DV)": "거리 벡터(DV)",
-    "Lowest total cost through a neighbor": "이웃까지의 비용과 남은 비용의 합이 가장 작은 길",
-    "Neighbor": "이웃",
-    "Cost": "비용",
-    "Neighbor's offer": "이웃의 제안",
-    "Total (ms)": "합계 (ms)",
-    "Check the route offer.": "경로 제안을 확인하세요.",
-    "Not received": "미수신",
-    "No route": "경로 없음",
-    "Loop excluded": "순환 제외",
-    " selected": " 선택",
-    "Clear": "해제",
-    "Pause": "일시 정지",
-    "Clear · Resume": "해제 · 재개",
-    "Terminate": "강제 종료",
-    "Clear · Restart": "해제 · 재시작",
-    "Cut link": "연결 끊기",
-    "Add delay": "지연 추가",
-    "Extra delay": "추가 지연",
-    "Loss": "손실",
-    "Loss rate": "손실률",
-    "Congestion": "혼잡",
-    "Service time per frame": "건당 처리 시간",
-    "Partition": "망 분할",
-    "Jitter": "지연 변동(지터)",
-    "Extra delay 0–": "추가 지연 0~",
-    "Reordering": "순서 역전",
-    "Frame pair swap rate": "두 프레임 역전율",
-    "Duplication": "복제",
-    "Duplication rate": "복제율",
-    "One-way block": "단방향 차단",
-    "Fixed route": "고정 경로",
-    "Prefer the primary route": "주 경로 우선",
-    "Option": "후보",
-    "Route": "경로",
-    "Status": "사용 여부",
-    "Check the fixed route.": "고정 경로를 확인하세요.",
-    "Unavailable": "불가",
-    "Bypasses node": "경유 안 함",
-    "Active": "선택",
-    "Standby": "대기",
-    "Backup": "예비",
-    "Primary": "주",
-    "This version cannot open a newer records database.": "더 새 버전의 기록 DB입니다. 이 버전에서는 열 수 없습니다.",
-    "Run record not found.": "실행 기록이 없습니다.",
-    "Select records.": "기록을 선택하세요.",
-    "Only finished runs can be deleted.": "종료한 실행만 지울 수 있습니다.",
-    "Check the retention limits.": "보존 기준을 확인하세요.",
-    "Select a finished run.": "종료한 기록을 선택하세요.",
-    "Check the chunk order.": "조각 순서를 확인하세요.",
-    "An event exceeds the chunk size limit.": "한 이벤트가 조각 크기를 넘습니다.",
-    "Chunks must be 32 MiB or smaller.": "조각은 32 MiB 이하여야 합니다.",
-    "Check the chunk number.": "조각 번호를 확인하세요.",
-    "This chunk is corrupted.": "손상된 조각입니다.",
-    "Select the first chunk first.": "첫 조각부터 선택하세요.",
-    "Chunk missing or duplicated.": "누락되거나 중복된 조각입니다.",
-    "Check the run ID.": "실행 번호를 확인하세요.",
-    "Unsupported record version.": "지원하지 않는 기록 버전입니다.",
-    "Check the run record.": "실행 기록을 확인하세요.",
-    "Check the run time.": "실행 시간을 확인하세요.",
-    "Invalid event format.": "이벤트 형식이 맞지 않습니다.",
-    "Check the event time.": "이벤트 시각을 확인하세요.",
-    "Check the node.": "노드를 확인하세요.",
-    "Unknown event.": "알 수 없는 이벤트입니다.",
-    "Check the fault ID.": "장애 번호를 확인하세요.",
-    "Check the packet ID.": "패킷 번호를 확인하세요.",
-    "Check when the event occurred.": "발생 시각을 확인하세요.",
-    "Check the send schedule.": "발송 계획을 확인하세요.",
-    "Check the send type.": "발송 종류를 확인하세요.",
-    "Check the signal time.": "신호 시각을 확인하세요.",
-    "Check the delay record.": "지연 기록을 확인하세요.",
-    "Check the route.": "경로를 확인하세요.",
-    "Check the route evidence.": "경로 근거를 확인하세요.",
-    "Check the pending ACKs.": "ACK 대기를 확인하세요.",
-    "Check the unfinished packets.": "미완료 기록을 확인하세요.",
-    "Check the processed IDs.": "처리한 ID를 확인하세요.",
-    "Check the neighbor.": "이웃을 확인하세요.",
-    "Check the fault.": "장애를 확인하세요.",
-    "Check the event values.": "이벤트 값을 확인하세요.",
-    "The source node is not running.": "출발 노드가 실행 중이 아닙니다.",
-    "The start time has passed.": "시작 시각이 지났습니다.",
-    "Up to 100 pending or active faults.": "대기·진행 중인 예약은 100개까지 가능합니다.",
-    "Clear the fault on this target first.": "먼저 이 대상의 장애를 해제하세요.",
-    "No fault to clear.": "해제할 장애가 없습니다.",
-    "Stop the running network first.": "실행 중인 망을 먼저 중지하세요.",
-    "Link state (LS)": "링크 상태(LS)",
-    "Shortest path over links advertised by both ends": "양쪽이 연결을 알린 링크로 최단 경로 계산",
-    "Advertising node": "알린 노드",
-    "Neighbors and costs (ms)": "이웃과 비용 (ms)",
-    "None": "없음",
-    "packets": "건",
-    "Planned": "계획",
-    "Send requests": "전송 요청",
-    "Sent": "실제 전송",
-    "Unique arrivals": "중복 제외 도착",
-    "Mean latency": "평균 지연",
-    "Missed sends": "계획 누락",
-    "Retries": "재전송",
-    "Drops": "버림",
-    "Queue overflow": "대기열 초과",
-    "Source route changes": "출발지 경로 변경",
-    "ACKs received": "ACK 수신",
-    "Duplicates ignored": "중복 무시",
-    "Retry limit reached": "재전송 한도 도달",
-    "Route updates": "경로 알림",
-    "Redeliveries": "같은 패킷 다시 전달",
-    "Control messages dropped": "제어 메시지 버림",
-    "Unfinished": "미완료",
-    "Final delivery rate": "최종 도착률",
-    "Arrivals while sending": "전송 중 도착",
-    "packets/s": "건/초",
-    "Run start to first arrival": "실행 시작 → 첫 도착",
-    "Fault to first arrival": "장애 후 첫 도착까지",
-    "No retries": "재전송 없음",
-    "Hop-by-hop ACK": "구간마다 확인",
-    "End-to-end ACK": "목적지에서 확인",
-    "Check the reliability mode.": "신뢰성 방식을 확인하세요.",
-    "Check the network settings.": "망 설정을 확인하세요.",
-    "Repeat intervals overlap.": "반복 시간이 겹칩니다.",
-    "Up to 100 faults can be active at once.": "동시에 진행할 장애는 100개까지 가능합니다.",
-    "Check the example name.": "예제 이름을 확인하세요.",
-    "Finish the run before importing records.": "실행을 마친 뒤 기록을 가져오세요.",
-    "Finish the run before changing retention limits.": "실행을 마친 뒤 보존 기준을 변경하세요.",
-    "The current run changed.": "실행이 바뀌었습니다.",
-    "Select a routing method.": "라우팅 방식을 선택하세요.",
-    "No network is running.": "실행 중인 망이 없습니다.",
-    "Not enough finished runs to compare.": "비교를 마친 기록이 부족합니다.",
-    "Select two records to compare.": "비교할 기록 두 개를 선택하세요.",
-    "Check the query range.": "조회 범위를 확인하세요.",
-    "Check the records database.": "기록 저장소를 확인하세요.",
-    "After Run, send packets before and during congestion on A–T. Does S still send through A?": "실행 후 A–T가 혼잡해지기 전과 후에 보내세요. S가 계속 A를 거칠까요?",
-    "Start the run and send repeatedly. Compare when Agent switches to R1B after R1 pauses and after R1–R2 is cut.": "실행 후 반복 전송하세요. R1 정지와 R1–R2 단절 때 Agent가 언제 R1B로 우회하는지 비교하세요.",
-    "Send between 1 and 3 seconds. Why does R2 retry even though Monitor received the packet?": "실행 1~3초 사이에 보내세요. Monitor에 도착한 패킷을 R2가 왜 다시 보낼까요?",
-    "Start the run and select A–B. What happens to the queue when 20 packets/s reach a link that handles 12?": "실행 후 A–B를 선택하세요. 초당 12건을 처리하는 링크에 20건씩 들어오면 대기열은 어떻게 될까요?",
-    "Shared bottleneck": "병목 나눠 쓰기",
-    "Two flows send 10 packets/s each. Watch A–B, which handles 12 packets/s.": "두 흐름이 초당 10건씩 보냅니다. 초당 12건을 처리하는 A–B를 확인하세요.",
-    "Dual paths": "원본 이중 경로",
-    "Manual sends · R1 pause and link cut": "수동 전송 · R1 정지와 연결 끊김",
-    "Line topology": "직선 중계",
-    "Manual sends · Destination ACK loss": "수동 전송 · 도착 확인만 사라질 때",
-    "Direct and alternate paths": "직통과 경유",
-    "Manual sends · Congestion on A–T": "수동 전송 · A–T가 혼잡할 때",
-    "Expected object": "객체가 필요합니다.",
-    "Expected flow pattern": "흐름 일정을 입력하세요.",
-    "Unknown flow pattern": "알 수 없는 흐름 일정입니다.",
-    "pinned: expected boolean": "pinned에는 참 또는 거짓을 입력하세요.",
-    "Expected two distinct nodes in the graph": "지도에서 서로 다른 두 노드를 선택하세요.",
-    "Invalid or duplicate node id": "노드 이름이 잘못되었거나 중복됩니다.",
-    "Invalid or duplicate flow id": "흐름 이름이 잘못되었거나 중복됩니다.",
-    "Unknown repeat": "알 수 없는 반복입니다.",
-    "Unknown flow": "알 수 없는 흐름입니다.",
-    "Expected link": "링크를 입력하세요.",
-    "control: expected boolean": "control에는 참 또는 거짓을 입력하세요.",
-    "Expected fault object": "장애 설정을 입력하세요.",
-    "Unknown fault type": "알 수 없는 장애 종류입니다.",
-    "ackOnly: expected boolean": "ackOnly에는 참 또는 거짓을 입력하세요.",
-    "Expected a subset of distinct nodes": "서로 다른 노드 중 일부를 선택하세요.",
-    "Unknown process": "알 수 없는 프로세스입니다.",
-    "Expected sorted link id (A:B)": "정렬된 링크 이름(A:B)을 입력하세요.",
-    "Expected one sending endpoint": "보내는 쪽 노드를 선택하세요.",
-    "Unknown route group": "알 수 없는 경로 그룹입니다.",
-    "Invalid effect": "장애 효과를 확인하세요.",
-    "Invalid delay": "지연 값을 확인하세요.",
-    "Invalid queue": "대기열을 확인하세요.",
-    "Unknown routing mode": "알 수 없는 라우팅 방식입니다.",
-    "Expected one active interval per flow": "흐름마다 반복 전송은 하나만 실행할 수 있습니다.",
-    "No live run": "실행 중인 망이 없습니다.",
-    "Unknown target": "알 수 없는 대상입니다.",
-    "Worker failed to start": "노드 프로세스를 시작하지 못했습니다.",
-    "Comparison needs a duration": "비교할 실행 시간을 정하세요.",
-    "Unknown command": "알 수 없는 명령입니다.",
-    "Invalid event offset": "이벤트 조회 위치를 확인하세요.",
-    "Unknown resource": "알 수 없는 리소스입니다.",
-    "Expected same-origin JSON": "같은 출처의 JSON 요청만 허용됩니다.",
-    "Comparison is read-only": "비교 실행은 읽기 전용입니다.",
-    "Interactive terminal trace or batch experiment, using the same lab as the web UI.": "웹과 같은 실험실에서 터미널 추적이나 일괄 실험을 실행합니다.",
-    "Same-origin control API on localhost. Only the asyncio thread touches Lab.": "로컬에서 네트워크 실험실 웹 UI를 실행합니다.",
-    "New file for the JSON trace": "JSON 추적 기록을 새 파일에 저장합니다.",
-    "Import JSON files in order without workers": "노드를 시작하지 않고 JSON 파일을 순서대로 가져옵니다.",
-    "Use NSL_LANG=ko for Korean output.": "NSL_LANG=ko로 한국어 출력을 선택합니다.",
-    "usage: ": "사용법: ",
-    "positional arguments": "위치 인수",
-    "optional arguments": "선택 인수",
-    "options": "옵션",
-    "show this help message and exit": "이 도움말을 표시하고 종료합니다.",
-    "%(prog)s: error: %(message)s\n": "%(prog)s: 오류: %(message)s\n",
-    "argument %(argument_name)s: %(message)s": "인수 %(argument_name)s: %(message)s",
-    "the following arguments are required: %s": "다음 인수가 필요합니다: %s",
-    "unrecognized arguments: %s": "알 수 없는 인수: %s",
-    "invalid choice: %(value)r (choose from %(choices)s)": "잘못된 값: %(value)r (선택: %(choices)s)",
-    "invalid %(type)s value: %(value)r": "잘못된 %(type)s 값: %(value)r",
-    "expected one argument": "인수 하나가 필요합니다.",
-    "expected at least one argument": "인수가 하나 이상 필요합니다.",
-    "not allowed with argument %s": "%s 인수와 함께 사용할 수 없습니다.",
-    "send [flow [count]] | repeat flow ms | stop flow | {faults} (JSON) | clear A:T | quit":
-        "send [흐름 [건수]] | repeat 흐름 ms | stop 흐름 | {faults} (JSON) | clear A:T | quit",
-}
 
-# Some legacy exports contain only a diagnostic string. Translate known copy,
-# including parameterized messages, but preserve unknown diagnostics verbatim.
-ENGLISH = {ko: en for en, ko in KOREAN.items()}
-FORMATS = [
-    (r"Select a file no larger than (\d+) MB\.", "파일은 {0} MB 이하로 선택하세요."),
-    (r"Expected fields: (.+)", "필요한 필드: {0}"),
-    (r"(.+): expected integer (-?\d+)\.\.(-?\d+)", "{0}: {1}~{2} 사이의 정수가 필요합니다."),
-    (r"(.+): expected (\d+)\.\.(\d+) items", "{0}: 항목이 {1}~{2}개 필요합니다."),
-    (r"Duplicate link (.+)", "중복된 링크: {0}"),
-    (r"(.+) exited unexpectedly: (-?\d+)", "{0} 비정상 종료: {1}"),
-    (r"invalid literal for int\(\) with base 10: (.+)", "정수를 입력하세요: {0}"),
-    (r"not enough values to unpack.*", "장애 종류와 대상을 입력하세요."),
-]
+STATIC = Path(__file__).resolve().parents[1] / 'web_ui' / 'static'
+LANGUAGES = json.loads((STATIC / 'languages.json').read_text(encoding='utf-8'))
+CATALOGS = {code: json.loads((STATIC / f'{code}.json').read_text(encoding='utf-8')) for code in LANGUAGES}
+# Legacy traces may contain rendered diagnostics rather than the English originals.
+ORIGINAL = {text: key for data in CATALOGS.values() for key, text in data['engine'].items()}
+FORMATS = {
+    'file_size': re.compile(r"Select a file no larger than (\d+) MB\."),
+    'fields': re.compile(r"Expected fields: (.+)"),
+    'integer': re.compile(r"(.+): expected integer (-?\d+)\.\.(-?\d+)"),
+    'items': re.compile(r"(.+): expected (\d+)\.\.(\d+) items"),
+    'duplicate_link': re.compile(r"Duplicate link (.+)"),
+    'unexpected_exit': re.compile(r"(.+) exited unexpectedly: (-?\d+)"),
+    'invalid_int': re.compile(r"invalid literal for int\(\) with base 10: (.+)"),
+    'missing_values': re.compile(r"not enough values to unpack.*"),
+}
 
 
 def language(value=None):
-    return 'ko' if (os.environ.get('NSL_LANG') if value is None else value) == 'ko' else 'en'
+    code = os.environ.get('NSL_LANG') if value is None else value
+    return code if code in LANGUAGES else 'en'
 
 
 def localize(text, lang):
-    if lang != 'ko':
-        return ENGLISH.get(text, text)
-    if text in KOREAN:
-        return KOREAN[text]
-    for pattern, template in FORMATS:
-        if match := re.fullmatch(pattern, text):
-            return template.format(*match.groups())
+    catalog = CATALOGS.get(lang, CATALOGS['en'])
+    key = text if text in CATALOGS['en']['engine'] else ORIGINAL.get(text)
+    if key is not None:
+        return catalog['engine'].get(key) or key
+    if lang != 'en':
+        for name, pattern in FORMATS.items():
+            if match := pattern.fullmatch(text):
+                template = catalog['formats'].get(name)
+                return template.format(*match.groups()) if template else text
     return text
 
 
@@ -240,7 +44,7 @@ def cli_parser(lang, **options):
     import argparse
 
     # argparse uses gettext for its built-in headings and diagnostics.
-    if lang == 'ko':
+    if lang != 'en':
         argparse._ = lambda text: localize(text, lang)
     return argparse.ArgumentParser(**options)
 
@@ -250,16 +54,7 @@ def cli_parser(lang, **options):
 EVIDENCE_TERMS = ('Not received', 'No route', 'Loop excluded', ' selected',
                   'Unavailable', 'Bypasses node', 'Active', 'Standby', 'Backup', 'Primary', 'None')
 
-# CLI trace lines are for people; JSON summaries and exports retain their codes.
-EVENTS = {
-    'ack': 'ACK 수신', 'applied': '적용됨', 'classify': '경로 변경', 'close': 'TCP 끊김', 'control': '경로 알림',
-    'deliver': '도착', 'dispatch': '전송 요청', 'drain': '신규 전송 중단', 'drained': '전송 대기 종료',
-    'drop': '버림', 'duplicate': '중복 무시', 'effect': '장애 효과', 'error': '실행 오류',
-    'exhausted': '재전송 한도 도달', 'exit': '종료', 'fault': '적용 중', 'missed': '놓침',
-    'open': 'TCP 연결', 'pause': '일시 정지', 'plan': '예약', 'ready': '기동', 'receive': '수신',
-    'redelivery': '같은 패킷 다시 전달', 'relayAck': 'ACK 중계', 'release': '해제 요청',
-    'repeat': '반복 시작', 'repeatStop': '반복 중단', 'restore': '해제', 'restoring': '해제 중', 'resume': '재개',
-    'retry': '재시도', 'route': '경로', 'send': '전송', 'served': '처리 완료',
-    'signal': '신호', 'skipped': '건너뜀', 'slot': '계획', 'timeout': 'ACK 대기 시간 초과',
-    'unreachable': '도달 불가',
-}
+
+def evidence(lang):
+    return {data['engine'].get(key, key): localize(key, lang)
+            for data in CATALOGS.values() for key in EVIDENCE_TERMS}

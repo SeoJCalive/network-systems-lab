@@ -12,8 +12,8 @@ export function observe(view) {
   view.connections = new Set(Object.keys(view.connections));
   view.faults = new Map(Object.values(view.faults).map((f) => [f.fid, f]));
   const e = view.latest;
-  if (e) view.packet = `${e.flow ? e.flow+' ' : ''}#${e.id} ` + (e.kind === 'deliver' ? tr("Arrived · {0} · {1} ms", "도착 · {0} · {1} ms", e.path.join(' → '), e.ms)
-    : e.kind === 'send' ? tr("Transmission", "전송") : tr("Retry limit reached at {0}", "{0}에서 재전송 한도 도달", e.node));
+  if (e) view.packet = `${e.flow ? e.flow+' ' : ''}#${e.id} ` + (e.kind === 'deliver' ? tr('arrived_ms_2', e.path.join(' → '), e.ms)
+    : e.kind === 'send' ? tr('transmission') : tr('retry_limit_reached_at', e.node));
   return view;
 }
 

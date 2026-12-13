@@ -9,7 +9,7 @@ from pathlib import Path
 from nw_sim.history import DEFAULT_DB
 from nw_sim.lab import Lab
 from nw_sim.platforms import on_interrupt
-from nw_sim.language import EVENTS, cli_parser, language, localize
+from nw_sim.language import CATALOGS, cli_parser, language, localize
 from nw_sim.scenario import MODES, PRESETS, examples, load
 from nw_sim.faults import FAULTS
 from nw_sim.reliability import SCHEMES
@@ -97,8 +97,8 @@ async def viewer(args, lang):
             while True:
                 for e in run.events[index:]:
                     if e['kind'] not in ('flight', 'tx', 'reachable', 'table', 'queue', 'pending', 'settled'):
-                        mode = localize(ROUTERS[run.mode].label, lang) if lang == 'ko' else run.mode
-                        kind = EVENTS.get(e['kind'], e['kind']) if lang == 'ko' else e['kind']
+                        mode = localize(ROUTERS[run.mode].label, lang) if lang != 'en' else run.mode
+                        kind = CATALOGS[lang]['events'].get(e['kind']) or e['kind']
                         details = ' '.join(f"{k}={localize(v, lang) if k == 'error' and isinstance(v, str) else v}"
                                            for k, v in e.items() if k not in ('t', 'node', 'kind'))
                         print(f"{mode:5} {e['t']/1000:7.3f} {e['node']:10} {kind:12} {details}", flush=True)

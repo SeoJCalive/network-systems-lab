@@ -3,104 +3,101 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Network Systems Lab</title>
+    <title>@network_systems_lab</title>
     <link rel="stylesheet" href="app.css" />
     <script type="module" src="app.js"></script>
   </head>
   <body>
     <header>
-      <nav class="row" aria-label="Views">
-        <button id="workbench" aria-label="Back to map" aria-pressed="true">NSL</button>
+      <nav class="row" aria-label="@views">
+        <button id="workbench" aria-label="@back_to_map" aria-pressed="true">@nsl</button>
         <strong id="networkName"></strong><span id="context"></span>
       </nav>
       <div class="row files">
-        <button id="new" aria-label="New network">New</button>
-        <button id="example" popovertarget="examples">Examples ▾</button>
+        <button id="new" aria-label="@new_network">@new</button>
+        <button id="example" popovertarget="examples">@examples</button>
         <div id="examples" popover></div>
-        <button id="open" aria-label="Open experiment">Open</button><button id="save" aria-label="Save experiment">Save</button>
+        <button id="open" aria-label="@open_experiment">@open_3</button><button id="save" aria-label="@save_experiment">@save_2</button>
         <input type="file" id="networkFile" accept=".json" hidden>
       </div>
       <div class="row launch">
-        <button id="copy" hidden>Copy settings</button>
-        <output id="status">Loading map…</output>
-        <button id="run" disabled>Run</button>
-        <button id="return" hidden>Back to live</button>
-        <button id="draft" hidden>Edit draft</button>
+        <button id="copy" hidden>@copy_settings</button>
+        <output id="status">@loading_map</output>
+        <button id="run" disabled>@run</button>
+        <button id="return" hidden>@back_to_live</button>
+        <button id="draft" hidden>@edit_draft</button>
       </div>
       <div class="row navigation">
-        <button id="records" aria-pressed="false">Records ›</button>
-        <button id="results" aria-pressed="false">Compare</button>
+        <button id="records" aria-pressed="false">@records</button>
+        <button id="results" aria-pressed="false">@compare</button>
       </div>
-      <select id="language" aria-label="Language" disabled>
-        <option value="en" lang="en">English</option>
-        <option value="ko" lang="ko">한국어</option>
-      </select>
+      <select id="language" aria-label="@language" disabled></select>
     </header>
     <div id="notice" role="alert" hidden></div>
     <main hidden>
-      <section class="stage" aria-label="Network editor">
+      <section class="stage" aria-label="@network_editor">
         <div class="row tools">
-          <button id="add" aria-pressed="false">+ Node</button>
-          <button id="connect" aria-pressed="false">Link</button>
-          <button id="undo">Undo</button>
-          <button id="layout">Auto layout</button>
-          <button id="partition" hidden>Partition</button>
+          <button id="add" aria-pressed="false">@node_2</button>
+          <button id="connect" aria-pressed="false">@link_2</button>
+          <button id="undo">@undo</button>
+          <button id="layout">@auto_layout</button>
+          <button id="partition" hidden>@partition</button>
           <span id="counts"></span>
-          <select id="find" aria-label="Find on map"></select>
-          <button id="near" hidden>Show nearby nodes</button>
+          <select id="find" aria-label="@find_on_map"></select>
+          <button id="near" hidden>@show_nearby_nodes</button>
         </div>
         <div class="surface">
           <div class="canvas">
-            <div id="graph" class="graph" aria-label="Network topology"></div>
-            <div class="row" id="traceTitle" hidden><h2></h2><span></span><button id="untrace">All packets</button></div>
+            <div id="graph" class="graph" aria-label="@network_topology"></div>
+            <div class="row" id="traceTitle" hidden><h2></h2><span></span><button id="untrace">@all_packets</button></div>
             <div id="hopNote" hidden></div>
             <div class="row viewport">
-              <button id="mapFit">Fit map</button><button id="out" aria-label="Zoom out">−</button><button id="in" aria-label="Zoom in">+</button>
+              <button id="mapFit">@fit_map</button><button id="out" aria-label="@zoom_out">−</button><button id="in" aria-label="@zoom_in">+</button>
               <span id="hint" role="status"></span>
             </div>
           </div>
           <div id="incidents"></div>
       <aside hidden>
         <section id="settings">
-          <div class="row spread"><h2>Flow and network settings</h2><button id="closeSettings">Close</button></div>
-          <div class="row"><select id="editFlow" aria-label="Flow settings"></select><button id="addFlow">+ Flow</button><button id="removeFlow">Delete</button></div>
+          <div class="row spread"><h2>@flow_and_network_settings</h2><button id="closeSettings">@close</button></div>
+          <div class="row"><select id="editFlow" aria-label="@flow_settings"></select><button id="addFlow">@flow_3</button><button id="removeFlow">@delete</button></div>
           <div class="ends">
-            <label>Source<select id="source"></select></label>
+            <label>@source<select id="source"></select></label>
             <span>→</span>
-            <label>Destination<select id="sink"></select></label>
+            <label>@destination_2<select id="sink"></select></label>
           </div>
-          <label>Transmission <select id="pattern"><option value="manual">Manual</option><option value="single">Single</option><option value="batch">Batch</option><option value="repeat">Repeat</option></select></label>
-          <label id="startField">Start <span><input id="flowStart" type="number" min="0" step="0.001" required> s</span></label>
-          <label id="stopField">Stop <span><input id="flowEnd" type="number" min="0.001" step="0.001" placeholder="Manual stop"><span>s</span></span></label>
-          <label id="periodField">Interval <span><input id="period" type="number" min="100" max="10000" required> ms</span></label>
-          <label id="countField">Batch <span><input id="flowCount" type="number" min="1" max="20" required> packets</span></label>
-          <label>Routing <select id="mode"></select></label>
-          <label>Retransmission <select id="reliability"></select></label>
-          <label>End <span><input id="end" type="number" min="1" max="3600" step="0.001" placeholder="Manual stop"><span>s</span></span></label>
+          <label>@transmission <select id="pattern"><option value="manual">@manual</option><option value="single">@single</option><option value="batch">@batch</option><option value="repeat">@repeat</option></select></label>
+          <label id="startField">@start <span><input id="flowStart" type="number" min="0" step="0.001" required> @s_19</span></label>
+          <label id="stopField">@stop <span><input id="flowEnd" type="number" min="0.001" step="0.001" placeholder="@manual_stop"><span>@s_19</span></span></label>
+          <label id="periodField">@interval <span><input id="period" type="number" min="100" max="10000" required> @ms</span></label>
+          <label id="countField">@batch <span><input id="flowCount" type="number" min="1" max="20" required> @packets_3</span></label>
+          <label>@routing <select id="mode"></select></label>
+          <label>@retransmission <select id="reliability"></select></label>
+          <label>@end <span><input id="end" type="number" min="1" max="3600" step="0.001" placeholder="@manual_stop"><span>@s_19</span></span></label>
           <div id="auto"></div>
           <details>
-            <summary>ACKs and retransmission</summary>
-            <label>This flow only <select id="flowReliability"></select></label>
-            <label>Max retries <span><input id="retries" type="number" min="0" required> retries</span></label>
-            <label>ACK wait <span><input id="timeout" type="number" min="50" max="20000" required /> ms</span></label>
+            <summary>@acks_and_retransmission</summary>
+            <label>@this_flow_only <select id="flowReliability"></select></label>
+            <label>@max_retries <span><input id="retries" type="number" min="0" required> @retries_3</span></label>
+            <label>@ack_wait <span><input id="timeout" type="number" min="50" max="20000" required /> @ms</span></label>
           </details>
           <details>
-            <summary>Restart · Seed · Record limit</summary>
-            <label>On restart <select id="remember"><option value="keep">Keep processed IDs</option><option value="reset">Clear processed IDs</option></select></label>
-            <label>Random seed <input id="seed" type="number" min="0" max="2147483647" required></label>
-            <label id="manualLimit">Auto-stop limit <span><input id="limitMiB" type="number" min="1" max="16384" required value="1024"> MiB</span></label>
+            <summary>@restart_seed_record_limit</summary>
+            <label>@on_restart <select id="remember"><option value="keep">@keep_processed_ids</option><option value="reset">@clear_processed_ids</option></select></label>
+            <label>@random_seed <input id="seed" type="number" min="0" max="2147483647" required></label>
+            <label id="manualLimit">@auto_stop_limit <span><input id="limitMiB" type="number" min="1" max="16384" required value="1024"> @mib</span></label>
           </details>
-          <button id="modes">Run and compare three methods</button>
+          <button id="modes">@run_and_compare_three_methods</button>
         </section>
         <section id="detail" hidden>
-          <div class="row spread"><h2 id="target"></h2><small id="identity"></small><button id="back" aria-label="Clear selection">×</button></div>
+          <div class="row spread"><h2 id="target"></h2><small id="identity"></small><button id="back" aria-label="@clear_selection_2">×</button></div>
           <div id="edit">
-            <label id="nameField">Name <input id="name" maxlength="10" autocomplete="off" /></label>
-            <label id="pinField">Pin position<input type="checkbox" id="pin"></label>
-            <label id="delayField">Delay <span><input id="delay" type="number" min="1" max="1000" required /> ms</span></label>
-            <label id="capacityField">Capacity <span><input id="capacity" type="number" min="1" max="1000" placeholder="Unlimited"><span>frames/s</span></span></label>
-            <label id="slotsField">Queue size <span><input id="slots" type="number" min="1" max="64" required> slots</span></label>
-            <label id="plane">Capacity and faults<select id="control"><option value="data">Data and ACKs only</option><option value="all">Include neighbor control messages</option></select></label>
+            <label id="nameField">@name <input id="name" maxlength="10" autocomplete="off" /></label>
+            <label id="pinField">@pin_position<input type="checkbox" id="pin"></label>
+            <label id="delayField">@delay <span><input id="delay" type="number" min="1" max="1000" required /> @ms</span></label>
+            <label id="capacityField">@capacity <span><input id="capacity" type="number" min="1" max="1000" placeholder="@unlimited"><span>@frames_s_3</span></span></label>
+            <label id="slotsField">@queue_size <span><input id="slots" type="number" min="1" max="64" required> @slots_2</span></label>
+            <label id="plane">@capacity_and_faults<select id="control"><option value="data">@data_and_acks_only</option><option value="all">@include_neighbor_control_messages</option></select></label>
             <button id="remove"></button>
           </div>
           <div id="inspect" hidden>
@@ -108,47 +105,47 @@
             <div id="active"></div>
           </div>
           <div class="row spread">
-            <button id="expand" aria-expanded="false">Process details ›</button>
-            <button id="faultPanel" aria-expanded="false">Inject fault ▾</button>
+            <button id="expand" aria-expanded="false">@process_details</button>
+            <button id="faultPanel" aria-expanded="false">@inject_fault</button>
           </div>
           <div id="observation" hidden></div>
           <fieldset id="apply">
               <div id="group" hidden></div>
               <div class="row fault-controls">
-                <select id="type" aria-label="Fault"></select>
-                <select id="when" aria-label="When to apply"><option value="now">Now</option><option value="plan">Scheduled</option></select>
-                <button id="inject">Apply now</button>
+                <select id="type" aria-label="@fault"></select>
+                <select id="when" aria-label="@when_to_apply"><option value="now">@now</option><option value="plan">@scheduled</option></select>
+                <button id="inject">@apply_now</button>
               </div>
               <label id="valueField"><span id="parameter"></span>
                 <span><input id="value" type="number" min="1" required /> <span id="unit"></span></span>
               </label>
-              <label id="ackField"><input type="checkbox" id="ackOnly" /> Drop ACKs only</label>
-              <label id="directionField">Block direction<select id="direction"></select></label>
+              <label id="ackField"><input type="checkbox" id="ackOnly" /> @drop_acks_only</label>
+              <label id="directionField">@block_direction<select id="direction"></select></label>
               <div id="schedule" class="row" hidden>
-                <label>Start <input id="at" type="number" min="0" step="0.001" required />s</label>
-                <label>Duration <input id="duration" type="number" min="0.001" step="0.001" value="3" required />s</label>
+                <label>@start <input id="at" type="number" min="0" step="0.001" required />@s_19</label>
+                <label>@duration <input id="duration" type="number" min="0.001" step="0.001" value="3" required />@s_19</label>
               </div>
             </fieldset>
         </section>
       </aside>
         </div>
         <div id="validation" role="alert"></div>
-        <div class="row" id="startHere"><b id="intro"></b><span id="nextStep"></span><button id="bottleneck" hidden>Open bottleneck example</button></div>
+        <div class="row" id="startHere"><b id="intro"></b><span id="nextStep"></span><button id="bottleneck" hidden>@open_bottleneck_example</button></div>
       </section>
-      <section class="traffic" aria-label="Packet sending">
+      <section class="traffic" aria-label="@packet_sending">
         <div id="shares" class="row"></div>
         <div class="row sender">
           <strong id="pair"></strong>
-          <label id="scopeBar">Flow <select id="flow"></select></label>
-          <button id="configure">Flow and network settings</button>
-          <select id="delivery" aria-label="Send mode">
-            <option value="single">Single</option>
-            <option value="batch">Batch</option>
-            <option value="repeat">Repeat</option>
+          <label id="scopeBar">@flow <select id="flow"></select></label>
+          <button id="configure">@flow_and_network_settings</button>
+          <select id="delivery" aria-label="@send_mode">
+            <option value="single">@single</option>
+            <option value="batch">@batch</option>
+            <option value="repeat">@repeat</option>
           </select>
-          <label id="batch" hidden><input id="amount" aria-label="Batch size" type="number" min="2" max="20" value="3" required /> packets</label>
-          <label id="repeat" hidden><input id="interval" aria-label="Repeat interval" type="number" min="100" max="10000" value="500" required /> ms intervals</label>
-          <button id="send" disabled>Send</button>
+          <label id="batch" hidden><input id="amount" aria-label="@batch_size" type="number" min="2" max="20" value="3" required /> @packets_3</label>
+          <label id="repeat" hidden><input id="interval" aria-label="@repeat_interval" type="number" min="100" max="10000" value="500" required /> @ms_intervals_2</label>
+          <button id="send" disabled>@send</button>
         </div>
         <div class="result">
           <output id="packet"></output>
@@ -156,63 +153,63 @@
       </section>
       <div id="flowState" hidden><output id="route"></output><span id="totals"></span></div>
       <section id="plan">
-        <div class="row"><h2>Schedule</h2><label>Start <input id="sendAt" type="number" min="0" step="0.001" required value="1"> s</label>
-          <button id="scheduleSend">Schedule send</button><button id="scheduleFault">Schedule fault</button></div>
+        <div class="row"><h2>@schedule</h2><label>@start <input id="sendAt" type="number" min="0" step="0.001" required value="1"> @s_19</label>
+          <button id="scheduleSend">@schedule_send</button><button id="scheduleFault">@schedule_fault_2</button></div>
         <div id="plans"></div>
       </section>
       <section id="history" hidden>
         <section id="journey" hidden>
-          <div class="row"><h2>Hop history</h2><span id="retriesNote"></span><button id="previousHop">‹ Previous hop</button><button id="nextHop">Next hop ›</button></div>
+          <div class="row"><h2>@hop_history</h2><span id="retriesNote"></span><button id="previousHop">@previous_hop</button><button id="nextHop">@next_hop_2</button></div>
           <div id="steps"></div>
         </section>
-        <div id="seek" class="row"><b>Run time</b><strong id="instant"></strong><div><div id="marks"></div><input type="range" id="moment" min="0" step="1" aria-label="Map time"><div id="scale"></div></div></div>
-        <div class="row" id="summaryLine"><b>Recent events</b><div id="recent"></div><button id="logs" aria-expanded="false">Timeline · All events ›</button></div>
+        <div id="seek" class="row"><b>@run_time</b><strong id="instant"></strong><div><div id="marks"></div><input type="range" id="moment" min="0" step="1" aria-label="@map_time"><div id="scale"></div></div></div>
+        <div class="row" id="summaryLine"><b>@recent_events</b><div id="recent"></div><button id="logs" aria-expanded="false">@timeline_all_events</button></div>
         <div id="logPanel" hidden>
-        <section class="timeline" aria-label="Timeline">
-          <div class="row"><h2>Timeline</h2><strong id="clock"></strong><span class="legend"><span>Dashed: scheduled</span>　<span>Solid: applied</span></span></div>
+        <section class="timeline" aria-label="@timeline">
+          <div class="row"><h2>@timeline</h2><strong id="clock"></strong><span class="legend"><span>@dashed_scheduled</span>　<span>@solid_applied</span></span></div>
           <div class="row zoom">
-            <div class="row"><button id="zoom" aria-pressed="true">Drag to zoom</button><button id="pan" aria-pressed="false">Pan</button>
-            <button id="fit">Fit all</button></div>
-            <div class="row"><button id="earlier">Previous fault</button><button id="later">Next fault</button></div>
-            <button id="clip">Copy range</button>
+            <div class="row"><button id="zoom" aria-pressed="true">@drag_to_zoom</button><button id="pan" aria-pressed="false">@pan</button>
+            <button id="fit">@fit_all</button></div>
+            <div class="row"><button id="earlier">@previous_fault</button><button id="later">@next_fault</button></div>
+            <button id="clip">@copy_range</button>
           </div>
           <div id="plot">
             <div id="selection" hidden></div>
             <div id="bands"></div>
             <div id="latency"></div>
             <div id="cursor"></div>
-            <input id="scrub" type="range" min="0" step="1" aria-label="Observed time" />
+            <input id="scrub" type="range" min="0" step="1" aria-label="@observed_time" />
             <div id="ticks"></div>
           </div>
           <div id="scheduleList"></div>
         </section>
-        <section class="events" aria-label="Event log">
-          <div class="row"><h2 id="eventTitle">Events</h2></div>
+        <section class="events" aria-label="@event_log">
+          <div class="row"><h2 id="eventTitle">@events_2</h2></div>
           <div id="eventList"></div>
         </section>
         </div>
       </section>
     </main>
     <section id="review" hidden aria-labelledby="reviewTitle">
-      <div class="row heading"><h2 id="reviewTitle">Run records</h2><button id="closeReview">Back to map</button></div>
+      <div class="row heading"><h2 id="reviewTitle">@run_records</h2><button id="closeReview">@back_to_map</button></div>
       <div id="reviewError" role="alert"></div>
       <div id="content">
-        <div id="confirmation" class="row" hidden><span></span><button id="cancelDelete">Cancel</button><button id="acceptDelete">Delete</button></div>
+        <div id="confirmation" class="row" hidden><span></span><button id="cancelDelete">@cancel</button><button id="acceptDelete">@delete</button></div>
         <div id="listing"></div>
         <div id="comparison" hidden></div>
       </div>
       <input id="traceFile" type="file" accept=".json" multiple hidden>
     </section>
     <section id="trials" hidden aria-labelledby="trialTitle">
-      <h2 id="trialTitle">Compare three methods</h2>
-      <label>Compare by <select id="axis"><option value="compare">Routing method</option><option value="reliability">Retransmission</option></select></label>
+      <h2 id="trialTitle">@compare_three_methods</h2>
+      <label>@compare_by <select id="axis"><option value="compare">@routing_method</option><option value="reliability">@retransmission</option></select></label>
       <p id="trialOrder"></p>
-      <label>Run time <span><input id="trialEnd" type="number" min="1" max="3600" step="0.001" required> s</span></label>
-      <label id="autoSend">Send interval <span><input id="trialInterval" type="number" min="100" max="10000" required> ms</span></label>
-      <label>Runs per method <span><input id="trialsCount" type="number" min="1" max="10" required value="1"> runs</span></label>
+      <label>@run_time <span><input id="trialEnd" type="number" min="1" max="3600" step="0.001" required> @s_19</span></label>
+      <label id="autoSend">@send_interval <span><input id="trialInterval" type="number" min="100" max="10000" required> @ms</span></label>
+      <label>@runs_per_method <span><input id="trialsCount" type="number" min="1" max="10" required value="1"> @runs_2</span></label>
       <p id="trialInfo"></p>
-      <div class="row"><button id="cancelTrials">Cancel</button><button id="startTrials">Start comparison</button></div>
-      <button id="fromRecords">Compare two saved runs</button>
+      <div class="row"><button id="cancelTrials">@cancel</button><button id="startTrials">@start_comparison</button></div>
+      <button id="fromRecords">@compare_two_saved_runs</button>
     </section>
   </body>
 </html>

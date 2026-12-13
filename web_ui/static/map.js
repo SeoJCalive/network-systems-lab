@@ -257,14 +257,14 @@ export function topology(root, s, clear) {
           const offsets = receipts.get(id) === link.a ? [0,-94] : [-94,0];
           pulse.animate({strokeDashoffset:offsets, opacity:[0,1,1,0]}, 340);
         }
-        text.textContent = `${link.ms} ms${link.capacity ? ' · '+link.capacity+tr("/s", "/초") : ''}`;
-        info.textContent = frame ? (open ? tr("TCP connected", "TCP 연결됨") : tr("TCP disconnected", "TCP 미연결")) : '';
+        text.textContent = `${link.ms} ms${link.capacity ? ' · '+link.capacity+tr('s_6') : ''}`;
+        info.textContent = frame ? (open ? tr('tcp_connected') : tr('tcp_disconnected')) : '';
         pick.setAttribute('aria-label', `${link.a} – ${link.b} · ${text.textContent} ${info.textContent}`);
       } else {
         const n = frame?.nodes.get(id);
         const source = flows.some(f => f.source === id);
         const sink = !source && flows.some(f => f.destination === id);
-        const role = source ? tr('Source', '출발') : sink ? tr('Destination', '도착') : tr('Relay', '중계');
+        const role = source ? tr('source') : sink ? tr('destination_2') : tr('relay');
         const stop = n?.status === 'paused' || n?.status === 'exit';
         box.classList.toggle('terminal', source || sink);
         box.classList.toggle('source', source);
@@ -275,13 +275,13 @@ export function topology(root, s, clear) {
         const index = trace?.steps?.findIndex(e => e.node === id) ?? -1;
         text.textContent = stop ? (n.status === 'paused' ? 'Ⅱ' : '×') : index >= 0 ? index : '';
         info.textContent = id;
-        pick.setAttribute('aria-label', `${id} · ${error?.node === id ? tr("Run error", "실행 오류") : n ? states[n.status] : role}`);
+        pick.setAttribute('aria-label', `${id} · ${error?.node === id ? tr('run_error') : n ? states[n.status] : role}`);
       }
       fault.hidden = !f;
       if (f) {
-        fault.firstChild.textContent = kinds[f.type] + (f.duration ? tr(" · Until {0} s", " · {0} 초까지", seconds(f.at+f.duration)) : '');
+        fault.firstChild.textContent = kinds[f.type] + (f.duration ? tr('until_s_2', seconds(f.at+f.duration)) : '');
         fault.lastChild.hidden = !canClear || f.duration != null || f.type === 'partition';
-        fault.lastChild.textContent = f.type === 'pause' ? tr("Resume", "재개") : f.type === 'down' ? tr("Restart", "재시작") : tr("Clear", "해제");
+        fault.lastChild.textContent = f.type === 'pause' ? tr('resume') : f.type === 'down' ? tr('restart') : tr('clear');
         fault.lastChild.onclick = () => clear(f.target);
         fault.lastChild.setAttribute('aria-label', `${id} ${fault.lastChild.textContent}`);
       }

@@ -1,0 +1,10 @@
+{
+  "en": {
+    "name": "English",
+    "locale": "en-US"
+  },
+  "ko": {
+    "name": "한국어",
+    "locale": "ko-KR"
+  }
+}

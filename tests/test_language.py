@@ -1,9 +1,10 @@
 import os
+import re
 import subprocess
 import sys
 import unittest
 
-from nw_sim.language import localize
+from nw_sim.language import CATALOGS, FORMATS, localize
 
 
 class LanguageTests(unittest.TestCase):
@@ -36,3 +37,23 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(localize('경로를 확인하세요.', 'en'), 'Check the route.')
         self.assertEqual(localize('Check the route.', 'ko'), '경로를 확인하세요.')
         self.assertEqual(localize('사용자 메모', 'en'), '사용자 메모')
+
+    def test_registered_translations_are_complete(self):
+        english = CATALOGS['en']
+        self.assertEqual(FORMATS.keys(), english['formats'].keys())
+        fields = re.compile(r'\{\w+\}|%(?:\(\w+\))?[rs]')
+        for lang, catalog in CATALOGS.items():
+            self.assertEqual(catalog.keys(), english.keys(), lang)
+            for section, entries in english.items():
+                translated = catalog[section]
+                self.assertEqual(entries.keys(), translated.keys(), (lang, section))
+                for key, source in entries.items():
+                    with self.subTest(lang=lang, section=section, key=key):
+                        self.assertTrue(translated[key].strip())
+                        self.assertCountEqual(fields.findall(source), fields.findall(translated[key]))
+
+    def test_missing_translation_retains_english_and_format_arguments(self):
+        from unittest.mock import patch
+        with patch.dict(CATALOGS['ko']['engine'], clear=True), patch.dict(CATALOGS['ko']['formats'], clear=True):
+            self.assertEqual(localize('No route', 'ko'), 'No route')
+            self.assertEqual(localize('Duplicate link A:B', 'ko'), 'Duplicate link A:B')

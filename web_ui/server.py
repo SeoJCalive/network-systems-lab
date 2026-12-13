@@ -15,7 +15,7 @@ from nw_sim.compare import compare, conditions
 from nw_sim.history import DEFAULT_DB, History, unpack
 from nw_sim.lab import LOCAL, Lab
 from nw_sim.platforms import on_interrupt
-from nw_sim.language import EVIDENCE_TERMS, KOREAN, cli_parser, language, localize
+from nw_sim.language import cli_parser, evidence, language, localize
 from nw_sim.scenario import PRESETS, MODES, examples, load, require, validate
 from nw_sim.faults import FAULTS
 from nw_sim.routing import ROUTERS
@@ -111,8 +111,7 @@ class API:
                              metrics={k: dict(label=m.label, unit=m.unit) for k, m in METRICS.items()},
                              examples={k: dict(name=d['name'], description=d['description'], guide=d['guide'])
                                        for k, d in self.catalog.items()}))
-            data['evidence'] = ({k: KOREAN[k] for k in EVIDENCE_TERMS} if lang == 'ko' else
-                                {KOREAN[k]: k for k in EVIDENCE_TERMS})
+            data['evidence'] = evidence(lang)
             return data
         if path == '/api/presets':
             return self.presets
