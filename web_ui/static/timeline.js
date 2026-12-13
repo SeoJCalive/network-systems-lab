@@ -62,7 +62,6 @@ export function overview(view, horizon, time, trace) {
   slider.max = Math.max(1,horizon);
   slider.value = time;
   $('instant').textContent = `${seconds(time)}초`;
-  $('instant').style.setProperty('--turn',`${(time % 60000)/60000}turn`);
   $('seek').firstChild.textContent = trace ? '선택 시점' : '실행 시간';
   $('scale').innerHTML = [0,.25,.5,.75,1].map(p => `<span>${+(p*horizon/1000).toFixed(2)}초</span>`).join('');
   const events = (trace ? trace.steps : view.log).filter(e => trace || ['deliver','route','applied','restore','pause','exit','send','drop'].includes(e.kind));

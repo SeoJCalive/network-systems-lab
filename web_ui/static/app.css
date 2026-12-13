@@ -777,7 +777,7 @@ main.observing,.observing .stage { display:flex; flex-direction:column; }
 #recent button[data-kind=send]::before { box-shadow:0 0 0 1.5px var(--signal); }
 #recent button:is([data-kind=applied],[data-kind=pause],[data-kind=drop],[data-kind=exit])::before { border-radius:2px; background:var(--amber); }
 #recent button:last-child::before { box-shadow:0 0 0 3px #e8ecff; background:var(--signal); }
-#instant::before { content:''; display:inline-block; width:1em; height:1em; margin-right:7px; vertical-align:-.13em; background:conic-gradient(var(--signal) var(--turn),#dfdfd9 0); border-radius:50%; mask:radial-gradient(circle,transparent 38%,black 42%); }
+#instant::before { content:''; display:inline-block; width:.8em; height:1em; margin-right:7px; vertical-align:-.13em; background:var(--signal); clip-path:polygon(0 0,100% 0,100% 25%,59% 50%,59% 100%,41% 100%,41% 50%,0 25%); }
 #recent button:hover { background:var(--base); text-decoration:underline; text-underline-offset:4px; }
 #eventList .event:hover { background:var(--base); }
 #eventList [data-time],.packet-id { color:var(--signal); }
