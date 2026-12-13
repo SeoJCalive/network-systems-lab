@@ -1,7 +1,7 @@
 import { states, seconds, pathText, targetText, faultText } from './copy.js';
 
 const $ = (id) => document.getElementById(id);
-import { modes, catalog } from './copy.js';
+import { modes, catalog, gauge } from './copy.js';
 import { topology } from './map.js';
 import { observe, activeFaults } from './trace.js';
 const ms = (value, fallback = '없음') => value == null ? fallback : `${+value.toFixed(2)} ms`;
@@ -17,7 +17,7 @@ const rate = (r) => r.send ? `${(r.deliver * 100 / r.send).toFixed(1)}%` : '측�
 function load(r) {
   return ['planned','dispatch','send','deliver'].map((k) =>
     `<span>${k === 'deliver' ? '전송 중 도착' : catalog.metrics[k].label}<b>${(k === 'deliver' ? r.loadDelivered : r[k]) ?? '기록 없음'}</b><small>${r.rates[k] == null ? '—' : r.rates[k] + '건/초'}</small></span>`).join('') +
-    `<span>최종 도착<b>${r.deliver}</b><small>중복 제외</small></span>`;
+    `<span>최종 도착<b>${r.deliver} ${gauge(r.deliver,r.send)}</b><small>중복 제외</small></span>`;
 }
 function affected(r, field) {
   if (!r.affected.length) return '장애 직전 이 구간을 지나지 않음';
@@ -55,7 +55,7 @@ function record(r) {
   return `<div class="record"><label><input type="checkbox" aria-label="${when(r)} 비교 선택" value="${r.key}"><b></b></label>
     <div><b>${r.flowCount > 1 ? '흐름 '+r.flowCount : r.source+' → '+r.sink} · ${modes[r.mode]} · ${catalog.reliability[r.reliability]}</b><small>${when(r)}</small>${r.recordingError != null ? `기록 중단 ${seconds(r.recordingError)}초` : ''}</div>
     <div>노드 ${r.nodes} · 링크 ${r.links}<small>${states[r.status]} · ${seconds(r.elapsed)}초</small></div>
-    <div>도착 ${r.deliver ?? '—'} / ${r.send ?? '—'}<small>평균 지연 ${ms(r.latency, '—')}</small></div>
+    <div>도착 ${r.deliver ?? '—'} / ${r.send ?? '—'} ${gauge(r.deliver,r.send)}<small>평균 지연 ${ms(r.latency, '—')}</small></div>
     <div class="row"><button data-open="${r.key}">지도 열기 ›</button><details><summary>더보기</summary>
       <div class="row"><button data-copy="${r.key}">조건 복사</button><button data-export="${r.key}">내보내기</button>
       <button data-delete="${r.key}" ${['starting','running','draining'].includes(r.status) ? 'disabled' : ''}>삭제</button>
@@ -103,6 +103,10 @@ function pair(runs, aligned) {
       <i style="left:${x(0)}%"></i>${ticks.map((t) => `<small style="left:${x(t)}%">${+(t / 1000).toFixed(2)}초</small>`).join('')}</div>`;
   }
   const row = (name, fn) => [name, ...runs.map(fn)];
+  const metric = (name,key,format = String) => {
+    const max = Math.max(...runs.map(r => r[key] || 0));
+    return row(name,r => `${format(r[key])} ${gauge(r[key],max)}`);
+  };
   const changes = differences(runs);
   const different = runs[0].send !== runs[1].send || runs[0].rates.send !== runs[1].rates.send;
   const headers = ['실행 기록', ...runs.map((r,i) => `<button data-open="${r.key}">${i+1}. ${modes[r.mode]} 열기</button><small>${when(r)}</small>`)];
@@ -124,8 +128,8 @@ function pair(runs, aligned) {
     <h3>실행 결과</h3>${table([row('최종 도착 / 전송', (r) => `<b>${r.deliver} / ${r.send}</b>`),
       ...Object.entries(catalog.metrics).filter(([key]) => !['planned','dispatch','skipped','send','deliver','latency','retry','redelivery','drop','overflow','routeChanges','unfinished','recovery'].includes(key))
         .map(([key, meta]) => row(meta.label, r => r[key] == null ? '기록 없음' : `${r[key]}${meta.unit}`)),
-      row('평균 지연', (r) => ms(r.latency, '측정 불가')), row('재전송', r => r.retry), row('같은 패킷 다시 전달', r => r.redelivery),
-      row('버림', r => r.drop), row('대기열 초과', r => r.overflow), row('경로 변경 횟수', r => r.routeChanges), row('미완료', r => r.legacy ? '기록 없음' : r.unfinished)])}`;
+      metric('평균 지연', 'latency', value => ms(value, '측정 불가')), metric('재전송','retry'), row('같은 패킷 다시 전달', r => r.redelivery),
+      metric('버림','drop'), metric('대기열 초과','overflow'), metric('경로 변경 횟수','routeChanges'), row('미완료', r => r.legacy ? '기록 없음' : r.unfinished)])}`;
 }
 
 function trials({ runs, spread, faults, flowSpread, flow, axis }) {
@@ -134,7 +138,7 @@ function trials({ runs, spread, faults, flowSpread, flow, axis }) {
   const names = Object.keys(spread);
   const rows = Object.entries(catalog.metrics).map(([key, { label, unit }]) => [`${label} (${unit})`, ...names.map((mode) => {
     const m = spread[mode][key];
-    return !m ? '측정 불가' : `<b>${+m.median.toFixed(2)}</b>${m.n > 1 ? ` (${m.low}–${m.high})` : ''}${m.n < runs.length / names.length ? ` (${m.n}회)` : ''}`;
+    return !m ? '측정 불가' : `<b>${+m.median.toFixed(2)}</b> ${gauge(m.median, Math.max(...names.map(n => spread[n][key]?.median || 0)))}${m.n > 1 ? ` (${m.low}–${m.high})` : ''}${m.n < runs.length / names.length ? ` (${m.n}회)` : ''}`;
   })]);
   const different = new Set(runs.map(r => r.send)).size > 1;
   const flowRows = Object.entries(flowSpread).filter(([id]) => !flow || flow === id).flatMap(([id, groups]) => {
@@ -181,6 +185,8 @@ function comparisonMaps(api, data, batch) {
       return diff ? `${runs[0][field]<runs[1][field]?'기준':'상대'}이 ${ms(diff)} 먼저` : '차이 없음';
     };
     const metric = aligned ? 'recovery' : 'firstArrival';
+    const comparable = r => !aligned || (!r.overlap && r.affected?.length === 1 && r.opportunities);
+    const peak = Math.max(...runs.map(r => comparable(r) ? r[metric] || 0 : 0));
     const delta = batch ? '회차별 측정값' : [aligned && gaps('route') && `경로 변경 · ${gaps('route')}`,gaps(metric) && `첫 도착 · ${gaps(metric)}`].filter(Boolean).join('　　 ') || '같은 기준으로 잴 수 있는 값이 없습니다.';
     const amount = new Set(runs.map(r => r.send)).size > 1;
     root.innerHTML = `<div class="conditions">${changes.length ? '다른 조건 · '+changes.join(', ') : batch ? '같은 망에서 방식만 변경' : '시작 조건 동일'}${amount ? '　/　실제 전송량 다름' : ''}</div>
@@ -189,7 +195,7 @@ function comparisonMaps(api, data, batch) {
       <div class="maps" style="--columns:${runs.length}">${runs.map((r,i) => `<section>
         <div class="row spread"><h2>${batch ? '' : i?'상대　':'기준　'}${labels[r.variant]}</h2><button data-open="${r.key}">기록 열기 ›</button></div>
         <div class="mini"><div class="graph" inert></div></div><div class="paths"></div>
-        <div class="row spread">${aligned ? '장애 후 보낸 패킷 중 첫 도착' : '첫 도착'}<b>${r.arrival?'#'+r.arrival+'　':''}${aligned ? recovery(r) : ms(r.firstArrival)}</b></div>
+        <div class="row spread">${aligned ? '장애 후 보낸 패킷 중 첫 도착' : '첫 도착'}<b>${r.arrival?'#'+r.arrival+'　':''}${aligned ? recovery(r) : ms(r.firstArrival)} ${comparable(r) ? gauge(r[metric],peak) : ''}</b></div>
         </section>`).join('')}</div><div class="row spread delta"><strong>${delta}</strong><button data-copy="${runs[0].key}">첫 기록 조건 복사</button></div>`;
     const sections = [...root.querySelectorAll('section')];
     maps = sections.map((section,i) => topology(section.querySelector('.graph'),runs[i].scenario));
@@ -215,6 +221,7 @@ function comparisonMaps(api, data, batch) {
             });
             const changed = r.changes.some(e => e.t >= 0 && e.received <= view.at);
             const route = !r.affected?.length ? '영향 없음' : !changed && r.route != null && !r.overlap ? '아직 변경 전' : change(r,'route');
+            section.querySelector('.paths').classList.toggle('changed',changed);
             section.querySelector('.paths').innerHTML = `<b>${paths.join('<br>')}</b>${aligned ? `<span>경로 변경　${route}</span>` : ''}`;
             section.querySelector('[data-open]').dataset.at = view.at;
           });
