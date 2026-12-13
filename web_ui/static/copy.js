@@ -12,6 +12,13 @@ export function configure(data) {
 }
 
 export const seconds = (t) => (t / 1000).toFixed(3);
+// Decorative only: the adjacent text always carries the exact value and units.
+export function gauge(value, total, divisions = 0) {
+  if (value == null || !total) return '';
+  const fill = Math.min(1, Math.max(0, value / total));
+  const steps = divisions && divisions <= 12 ? `;--step:${100/divisions}%` : '';
+  return `<i class="gauge" aria-hidden="true" style="--fill:${fill*100}%${steps}"></i>`;
+}
 export const pathText = (path) => path.join(' → ') || '경로 없음';
 export const packetButton = (id, flow = '') => `<button class="packet-id" data-flow="${flow}" data-packet="${id}">${flow ? flow+' ' : ''}#${id}</button>`;
 export const targetText = (target) => Array.isArray(target) ? target.join(', ') : target.replace(':', ' – ');

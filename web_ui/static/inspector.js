@@ -1,4 +1,4 @@
-import { catalog, states, kinds, packetButton, seconds, pathText } from './copy.js';
+import { catalog, states, kinds, packetButton, seconds, pathText, gauge } from './copy.js';
 
 const costText = value => String(value).replace(/\d+\.\d{3,}/g, n => +Number(n).toFixed(2));
 
@@ -19,7 +19,7 @@ function queue(node, peer, capacity) {
   const slots = node.queues.get(peer) || [];
   return `${slots.length} / ${capacity}칸<div class="slots">${Array.from({ length: capacity }, (_, i) => {
     const item = slots[i];
-    return `<span>${!item ? '–' : !item.id ? item.frame : (item.frame === 'ACK' ? 'ACK ' : '') + packetButton(item.id, item.flow || 'F1')}</span>`;
+    return `<span class="${item ? 'filled' : ''}">${!item ? '–' : !item.id ? item.frame : (item.frame === 'ACK' ? 'ACK ' : '') + packetButton(item.id, item.flow || 'F1')}</span>`;
   }).join('')}</div>`;
 }
 
@@ -30,14 +30,19 @@ export function nodeBrief(view, id, flow) {
   const former = primary?.includes(id) && primary[primary.indexOf(id)+1];
   const changed = former && next && former !== next;
   const route = n.status !== 'running' ? states[n.status] : id === flow.destination ? '도착지'
-    : next ? (changed ? `${former} 대신 ${next}` : `다음 홉 ${next}`) : table ? '경로 없음' : '경로 확인 중';
+    : next ? (changed ? `<s>${former}</s> 대신 <em>${next}</em>` : `다음 홉 ${next}`) : table ? '경로 없음' : '경로 확인 중';
   const reason = changed ? '주 경로를 쓸 수 없어 예비 경로를 선택했습니다.'
     : table ? `${catalog.modes[view.summary.mode].reason} · ${pathText(table.path)}` : '';
-  let queued = 0, waiting = 0;
+  let queued = 0, waiting = 0, capacity = 0;
+  for (const link of view.scenario.links) {
+    if (link.a === id || link.b === id) capacity += link.slots || 4;
+  }
   for (const q of n.queues.values()) queued += q.length;
   for (const e of n.pending.values()) if (!view.flow || view.flow === e.flow) waiting++;
   return `<div class="row spread">${flow.id} · ${flow.destination} 방면<strong>${route}</strong></div>${reason}
-    <div class="stats">대기열 ${queued}　 ACK 대기 ${waiting}　 처리 ${n.processed}건</div>`;
+    <div class="stats"><span>대기열 ${queued}${gauge(queued,capacity,capacity)}</span>
+      <span>ACK 대기 ${waiting}${gauge(waiting,6,6)}</span>
+      <span>처리 <b>${n.processed}</b>건</span></div>`;
 }
 
 export function linkBrief(view, link) {
@@ -46,7 +51,9 @@ export function linkBrief(view, link) {
     const n = view.nodes.get(id), peer = id === a ? b : a;
     let waiting = 0;
     for (const e of n.pending.values()) if (e.peer === peer) waiting++;
-    return `<div class="row spread"><b>${id} → ${peer}</b>대기열 ${n.queues.get(peer)?.length || 0}/${slots}　 ACK 대기 ${waiting}</div>`;
+    const count = n.queues.get(peer)?.length || 0;
+    return `<div class="row stats"><b>${id} → ${peer}</b><span>대기열 ${count}/${slots}${gauge(count,slots,slots)}</span>
+      <span>ACK 대기 ${waiting}${gauge(waiting,6,6)}</span></div>`;
   }).join('');
 }
 // Node identifiers are restricted by scenario.validate; other values here are worker numbers.

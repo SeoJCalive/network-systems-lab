@@ -1,5 +1,5 @@
 import { edge, affects } from './trace.js';
-import { states, kinds, seconds } from './copy.js';
+import { states, kinds, seconds, gauge } from './copy.js';
 
 // BFS layers per connected component. Reserve manual positions first.
 export function arrange(s) {
@@ -214,6 +214,20 @@ export function topology(root, s, clear) {
       pick.setAttribute('aria-pressed', Array.isArray(selection) ? selection.includes(id) : id === selection);
       if (link) {
         const open = frame?.connections.has(id);
+        if (link.capacity && frame) {
+          const count = (a,b) => frame.nodes.get(a).queues.get(b)?.length || 0;
+          const slots = link.slots || 4;
+          const depth = Math.max(count(link.a,link.b), count(link.b,link.a));
+          const meter = gauge(depth,slots,slots);
+          if (box.dataset.depth !== String(depth)) {
+            box.dataset.depth = depth;
+            box.querySelector('.gauge')?.remove();
+            box.insertAdjacentHTML('beforeend',meter);
+          }
+        } else if (box.dataset.depth != null) {
+          box.querySelector('.gauge')?.remove();
+          delete box.dataset.depth;
+        }
         const down = frame && (!open || [link.a,link.b].some(n => frame.nodes.get(n).status === 'paused'));
         line.classList.toggle('offline', !!down);
         line.classList.toggle('emphasis', route.has(id));
