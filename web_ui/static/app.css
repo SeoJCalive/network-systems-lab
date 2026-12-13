@@ -230,6 +230,9 @@ main:not(.editing) .tools :is(#add,#connect,#layout,#undo,#counts) { display:non
 .node small { position:absolute; font-size:17px; font-weight:650; line-height:1.2; top:calc(100% + var(--label-gap)); left:50%; transform:translateX(-50%); color:var(--ink); background:var(--field); box-shadow:0 0 0 3px var(--field); border-radius:2px; }
 .terminal:not(.upper) small { margin-top:5px; }
 .upper.node small { top:auto; bottom:calc(100% + var(--label-gap)); }
+.node.side small { left:calc(50% + .75em); transform:none; }
+.node.side.east small { left:auto; right:calc(50% + .75em); }
+.mini .terminal:not(.upper) small { margin-top:1.1em; }
 .node .pick[aria-pressed=true] { outline:2px solid var(--signal); outline-offset:4px; }
 .node:not(.stopped) .pick[aria-pressed=true] { --rim:var(--ink); --face:var(--accent); --light:var(--ink); }
 .node .pick:hover,.node .pick:focus-visible { border-color:var(--ink); filter:contrast(1.2); }
@@ -266,6 +269,15 @@ main:not(.editing) .tools :is(#add,#connect,#layout,#undo,#counts) { display:non
 .link:has(.pick[aria-pressed=true])::before { left:0; top:0; }
 .east .fault { left:auto; right:calc(100% + 16px); }
 .link .fault { bottom:calc(100% + 10px); left:50%; right:auto; transform:translateX(-50%); }
+.node.scheduled::before,.link:not(.monitor .link).scheduled::before { top:-12px; left:-15px; box-shadow:0 0 0 3px var(--field); }
+.link .pick,.link .fault { outline:4px solid var(--field); }
+.monitor .link:has(.pick[aria-pressed=true]) { translate:0 calc(-50% - 18px); }
+.monitor .link.steep:has(.pick[aria-pressed=true]) { translate:calc(50% + 14px) 0; }
+.monitor .link:not(.steep) .fault { translate:40% 0; }
+.monitor .link.rising:not(.steep) .fault { translate:-40% 0; }
+.monitor .link.steep .fault { left:calc(100% + 14px); transform:none; }
+.monitor .link:has(.pick[aria-pressed=true]) .fault { translate:0; }
+.monitor .link:has(.pick[aria-pressed=true])::before { left:-12px; top:-9px; }
 .graph.dense,.mini .graph { --dot:7px; --label-gap:8px; --arrow:.8; }
 #incidents { max-height:120px; overflow:auto; }
 #incidents>div { padding:8px var(--pad); border-bottom:var(--rule); justify-content:space-between; }
@@ -613,6 +625,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   .observing #configure { padding-inline:5px; }
   .observing #pair { font-size:13px; }
   .graph .link .pick[aria-pressed=true] { width:auto; }
+  .monitor .link:not(.steep):has(.pick[aria-pressed=true]) { translate:0 calc(-50% - 10px); }
   .graph .link .pick[aria-pressed=true] small { display:none; }
   .graph .link .pick { padding-inline:5px; }
 }

@@ -138,6 +138,7 @@ export function topology(root, s, clear) {
   function position() {
     const sx = root.clientWidth * scale / width, sy = root.clientHeight * scale / height;
     const labels = [];
+    const vertical = new Set();
     const dense = !neighborhood && s.nodes.length >= 10 && scale < 2;
     root.classList.toggle('dense', dense);
     for (const entry of items) {
@@ -149,6 +150,15 @@ export function topology(root, s, clear) {
         x = (a.x + b.x) / 2;
         y = (a.y + b.y) / 2;
         entry.center = {x,y};
+        const dx = (b.x-a.x)*sx, dy = (b.y-a.y)*sy;
+        if (Math.abs(dy) > Math.abs(dx)*2) {
+          for (const [p,q] of [[a,b],[b,a]]) {
+            const above = (p.y-cy)*sy < -root.clientHeight*.18;
+            if (above === (q.y < p.y)) vertical.add(p.id);
+          }
+        }
+        box.classList.toggle('steep', Math.abs(dy) > Math.abs(dx)*2);
+        box.classList.toggle('rising', dx*dy < 0);
         entry.angle = Math.atan2((b.y-a.y)*sy, (b.x-a.x)*sx)*180/Math.PI;
         for (const line of [entry.line, entry.hit, entry.pulse]) {
           line.setAttribute('x1', (a.x-cx)*sx + root.clientWidth/2);
@@ -165,6 +175,7 @@ export function topology(root, s, clear) {
       if (!point) {
         entry.arrow.style.transform = `translate(${px+root.clientWidth/2}px,${py+root.clientHeight/2}px) rotate(${entry.angle}deg) scale(var(--arrow))`;
       }
+      if (point) box.classList.toggle('side', vertical.has(point.id));
       if (point && dense) {
         const crowded = labels.some(([x,y]) => Math.abs(px-x)<44 && Math.abs(py-y)<22);
         box.classList.toggle('crowded', crowded);
