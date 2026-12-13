@@ -1,111 +1,113 @@
 <picture>
   <source media="(max-width: 700px)" srcset="docs/assets/masthead-mobile.png">
-  <img width="100%" src="docs/assets/masthead.png" alt="Network Systems Lab — 브라우저에서 네트워크를 직접 그려 실행하는 로컬 네트워크 샌드박스. 노드마다 독립 Python 프로세스 · 127.0.0.1 TCP">
+  <img width="100%" src="docs/assets/masthead.png" alt="Network Systems Lab — Local network sandbox for drawing and running networks in the browser. Independent Python process per node · 127.0.0.1 TCP">
 </picture>
 
 <div align="center">
 
-**[바로 실행하기](#바로-실행하기)**　·　[실행 구조](#실행-구조)　·　[예제](#준비된-예제)　·　[CLI](#터미널에서-실행하기)
+**[Quick Start](#quick-start)** · [How It Runs](#how-it-runs) · [Examples](#examples) · [CLI](#cli)
+
+<sub>English · [한국어](README.ko.md)</sub>
 
 </div>
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/assets/loop-mobile.gif">
-  <img width="100%" src="docs/assets/loop.gif" alt="이중 경로 예제에서 R1을 일시 정지하고 Agent가 R1B로 우회한 이유와 패킷 #1의 홉별 기록을 확인하는 화면">
+  <img width="100%" src="docs/assets/loop.gif" alt="Pausing R1 in the Dual paths example, inspecting why Agent rerouted via R1B, and tracing packet #1 hop by hop">
 </picture>
 
 <div align="center">
 
-`R1` 일시 정지 → `R1B` 우회 → 패킷 `#1` 추적
+Pause `R1` → reroute via `R1B` → trace packet `#1`
 
 </div>
 
-## 바로 실행하기
+## Quick Start
 
-**Linux · Python 3.10 이상**　외부 패키지 설치나 별도 빌드 없이 표준 라이브러리만으로 실행됩니다.
+**Linux · Python 3.10+** — Standard library only. No third-party packages or build step required.
 
 ```bash
 python3 -m web_ui.server --web-port 8080
 ```
 
-브라우저에서 `http://127.0.0.1:8080`을 엽니다. 첫 화면의 세 노드(`S`, `A`, `T`)를 잇는 선을 고쳐 바로 **실행**하거나, 상단 **예제 열기**에서 준비된 망을 불러올 수 있습니다.
+Open `http://127.0.0.1:8080` in your browser. Edit the links between the three starter nodes (`S`, `A`, `T`) and click **Run**, or load a built-in topology from the Examples menu at the top.
 
-## 실행 구조
+## How It Runs
 
-**실행**을 누르면 노드마다 독립 Python 프로세스와 TCP 포트가 할당되고 이웃 간 루프백 TCP 연결이 열립니다. 실행 전에는 프로세스도 타이머도 돌지 않습니다.
+Clicking **Run** spawns a separate Python process with its own TCP port for each node and opens loopback TCP connections between neighbors. No worker processes or timers run until you start it.
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/assets/architecture-mobile.png">
-  <img width="100%" src="docs/assets/architecture.png" alt="웹 UI와 CLI가 같은 컨트롤러를 사용합니다. 컨트롤러는 노드별 워커 프로세스를 관리하고 실행 기록을 SQLite에 보관합니다. S, A, T는 127.0.0.1 TCP 소켓으로 통신합니다.">
+  <img width="100%" src="docs/assets/architecture.png" alt="The web UI and CLI share the same controller, which manages per-node worker processes and stores run history in SQLite. Nodes S, A, and T communicate over 127.0.0.1 TCP sockets.">
 </picture>
 
-실행 중에는 노드 일시 정지·재개(`SIGSTOP`/`SIGCONT`), 강제 종료 후 재시작(`SIGKILL`), 링크 단절, 망 분할, 지연·손실·혼잡 등을 즉시 걸거나 시간표로 예약합니다.
+While a network is running, you can inject faults immediately or on a schedule: pause and resume nodes (`SIGSTOP`/`SIGCONT`), kill and restart them (`SIGKILL`), cut links, partition the network, or introduce latency, packet loss, and congestion.
 
-## 샌드박스에서 해 볼 수 있는 일
+## Inside the Sandbox
 
-### 두 흐름이 병목을 나눠 쓸 때
+### Two flows sharing a bottleneck
 
-캔버스에 노드를 놓고 선을 이어 원하는 토폴로지를 만듭니다. 링크마다 전파 지연과 초당 처리 용량, 방향별 대기열 크기를 정하고, 서로 다른 출발·도착 흐름을 한 건·묶음·반복 전송으로 돌릴 수 있습니다.
+Place nodes on the canvas and wire them into any topology. Configure per-link propagation delay, capacity (packets/s), and per-direction queue size, then send traffic across multiple source–destination flows as single packets, bursts, or repeated sends.
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/assets/bottleneck-mobile.png">
-  <img width="100%" src="docs/assets/bottleneck.png" alt="초당 12건짜리 A–B 링크에서 A → B 대기열은 4/4, 반대 방향은 1/4인 실행 화면">
+  <img width="100%" src="docs/assets/bottleneck.png" alt="Running view of a 12 packets/s A–B link with the A → B queue at 4/4 and the reverse direction at 1/4">
 </picture>
 
-**`A → B` 대기열 4/4**　두 흐름이 초당 12건짜리 링크를 나눠 쓰며 대기열이 차고 패킷이 버려집니다.
+**`A → B` queue 4/4** — Two flows share a 12 packets/s link, filling the queue and dropping packets.
 
 <details>
-<summary>링크 용량과 장애를 적용할 메시지 선택하기</summary>
+<summary>Choose which messages hit link limits and faults</summary>
 
-링크의 용량과 장애를 데이터·ACK에만 적용할지, 하트비트와 경로 광고 같은 이웃 제어 메시지까지 함께 겪게 할지도 고를 수 있습니다.
+For each link, you can scope capacity limits and faults to data and ACK packets only, or apply them to neighbor control traffic—such as heartbeats and route advertisements—as well.
 
 </details>
 
-### 패킷이 우회한 경로 따라가기
+### Tracing a rerouted packet
 
-실행 중인 노드나 링크를 선택하면 PID와 TCP 포트, 이웃별 비용, 경로 선택 근거와 ACK 대기가 열립니다. 특정 패킷을 누르면 실제로 통과한 경로가 지도에 강조됩니다.
+Select any running node or link to inspect its PID, TCP port, neighbor costs, routing rationale, and pending ACKs. Click a packet to highlight the exact path it traveled on the map.
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/assets/trace-mobile.png">
-  <img width="100%" src="docs/assets/trace.png" alt="패킷 #1이 Host에서 Agent, R1B, R2B를 거쳐 Monitor에 도착한 경로와 홉별 수신 시각">
+  <img width="100%" src="docs/assets/trace.png" alt="Packet #1 routed from Host through Agent, R1B, and R2B to Monitor, with per-hop receive timestamps">
 </picture>
 
-**패킷 `#1`**　`R1` 정지를 피해 `R1B → R2B`로 우회한 패킷의 홉별 수신 시각과 구간 지연을 따라갑니다.
+**Packet `#1`** — Follow per-hop receive timestamps and segment delays as the packet bypasses the paused `R1` over `R1B → R2B`.
 
-### 같은 장애 조건에서 세 방식 비교하기
+### Comparing three routing modes under the same fault
 
-같은 망·흐름·장애 일정·시드에서 고정 경로, 거리 벡터(DV), 링크 상태(LS)를 차례로 실행합니다. 장애가 실제로 적용된 순간을 0초로 맞춰 경로 변경 시점과 장애 뒤 첫 도착을 나란히 비교합니다.
+Run fixed routing, distance-vector (DV), and link-state (LS) back to back with the same topology, flows, fault schedule, and seed. Runs align at `0 s` on the moment the fault takes effect, letting you compare route-switch timing and first post-fault delivery side by side.
 
 <picture>
   <source media="(max-width: 700px)" srcset="docs/assets/three-mode-mobile.png">
-  <img width="100%" src="docs/assets/three-mode.png" alt="R1 일시 정지 후 0.555초 시점의 고정 경로, 거리 벡터, 링크 상태 비교. 링크 상태만 아래쪽 경로로 전환한 모습">
+  <img width="100%" src="docs/assets/three-mode.png" alt="Fixed routing, distance-vector, and link-state compared at 0.555 s after pausing R1; only link-state has switched to the lower path">
 </picture>
 
-**`R1` 일시 정지 후 +0.555초**　이 실행에서 링크 상태는 **553 ms** 만에 우회를 마친 반면 고정 경로와 거리 벡터는 아직 바뀌지 않았습니다.
+**+0.555 s after pausing `R1`** — In this run, link-state finished rerouting in **553 ms**, while fixed routing and distance-vector had not switched yet.
 
 <details>
-<summary>기록을 되감거나 같은 조건으로 다시 실행하기</summary>
+<summary>Rewind past runs or replay under the same conditions</summary>
 
-실행 기록은 내장 `sqlite3`에 자동 보관됩니다. 워커를 다시 띄우지 않고도 과거 시점을 짚어 당시 망 상태와 경로를 되감아 보거나, 수동으로 넣은 전송과 장애까지 상대 시각 일정으로 복사해 다음 실험을 이어 갈 수 있습니다.
+Every run is stored automatically in Python's built-in `sqlite3`. Scrub to any earlier timestamp to inspect the topology and routes at that moment without spawning workers, or copy a run—including manual sends and faults converted into a relative schedule—as the starting point for your next experiment.
 
-두 실행 기록을 좌우에 놓고 흐름별 발송량과 고유 도착률 차이를 함께 볼 수 있습니다.
+You can also place any two runs side by side to compare per-flow send volume and unique delivery rate.
 
 </details>
 
-## 준비된 예제
+## Examples
 
-웹 UI의 **예제 열기**나 CLI의 `--example`로 불러옵니다. 모두 복사해서 구조를 바꿔 볼 수 있습니다.
+Load any example from the Examples menu in the web UI or with `--example` in the CLI. Each opens as an editable copy.
 
-| 예제 | 무엇을 보기 좋은가 |
+| Example | What to observe |
 | --- | --- |
-| **직통과 경유**<br>`triangle` | `S–T`와 빠른 두 홉 `S–A–T` 중 `A–T`에 혼잡을 걸었을 때의 우회와 대기열 변화 |
-| **병목<br>나눠 쓰기**<br>`bottleneck` | `T1`, `T2`로 초당 10건씩 보내는 두 흐름이 초당 12건짜리 `A–B`를 나눠 쓰는 과정 |
-| **직선 중계**<br>`line` | 마지막 홉의 ACK만 사라질 때 도착했는데도 재전송과 중복 억제가 일어나는 이유 |
-| **원본<br>이중 경로**<br>`dual` | `Host`에서 `Monitor`까지 두 경로가 있을 때 `R1` 정지와 링크 단절의 감지 차이 |
+| **Direct and alternate paths**<br>`triangle` | Rerouting and queue changes when congestion hits `A–T` on the faster two-hop `S–A–T` path versus direct `S–T` |
+| **Shared bottleneck**<br>`bottleneck` | Two flows sending 10 packets/s each to `T1` and `T2` sharing a 12 packets/s `A–B` link |
+| **Line topology**<br>`line` | Why delivered packets still trigger retries and duplicate suppression when only the final hop's ACKs are dropped |
+| **Dual paths**<br>`dual` | How failure detection differs between pausing `R1` and cutting a link across two paths from `Host` to `Monitor` |
 
-## 터미널에서 실행하기
+## CLI
 
-웹 UI와 같은 실험 엔진을 [`main.py`](main.py)로 돌릴 수 있습니다. [비교 시나리오](scenarios/compare.json)를 세 방식으로 실행하고 JSON으로 남깁니다.
+[`main.py`](main.py) runs the same lab engine from the terminal. To run the [comparison scenario](scenarios/compare.json) across all three routing modes and save the trace to JSON:
 
 ```bash
 python3 main.py scenarios/compare.json \
@@ -113,20 +115,20 @@ python3 main.py scenarios/compare.json \
 ```
 
 <details>
-<summary>저장한 실행 기록 다시 열기 · 전체 옵션 보기</summary>
+<summary>Reopen saved traces · view all options</summary>
 
 ```bash
-# 저장한 실행 기록을 워커 없이 다시 열기
+# Reopen a saved trace without spawning workers
 python3 main.py --reopen trace.json
 
-# 전체 옵션 보기
+# List all CLI options (set NSL_LANG=ko for Korean output)
 python3 main.py --help
 ```
 
 </details>
 
 <details>
-<summary>테스트 실행</summary>
+<summary>Run tests</summary>
 
 ```bash
 python3 -m unittest
@@ -136,10 +138,10 @@ node --test tests/test_trace.mjs
 </details>
 
 <details>
-<summary>동작 환경과 전제</summary>
+<summary>Environment and scope</summary>
 
-단일 Linux 호스트의 `127.0.0.1`에서 동작하는 로컬 실험 도구입니다. 실제 OS 스케줄링과 TCP 타이밍을 그대로 쓰기 때문에 같은 조건으로 다시 돌려도 지연이나 전환 시각은 미세하게 달라질 수 있습니다.
+This is a local lab tool running on `127.0.0.1` on a single Linux host. Because it uses real OS scheduling and loopback TCP timing, measured latencies and switchover times can vary slightly between identical runs.
 
-링크의 지연·손실·혼잡·용량은 커널 패킷 조작이 아니라 애플리케이션 메시지 계층에서 적용합니다. 다중 호스트 운영이나 상용 IP 라우터·RIP/OSPF 전체 규격 구현, 정확히 한 번 전달 보장은 다루지 않습니다.
+Link latency, packet loss, congestion, and capacity limits are applied at the application message layer rather than via kernel packet manipulation. Multi-host setups, production IP routers, full RIP/OSPF implementations, and exactly-once delivery guarantees are out of scope.
 
 </details>
