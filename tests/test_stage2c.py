@@ -19,6 +19,7 @@ class Boundaries(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / 'history.db'
         self.h = History(self.path)
+        self.addCleanup(self.h.db.close)
         self.s = load(PRESETS / 'triangle.json')
 
     def test_index_and_rebuild(self):
@@ -39,7 +40,9 @@ class Boundaries(unittest.TestCase):
         before = self.h.view(r.key)
         db.execute("UPDATE checkpoints SET version=0,state='{}'")
         db.close()
-        self.assertEqual(History(self.path).view(r.key), before)
+        reopened = History(self.path)
+        self.addCleanup(reopened.db.close)
+        self.assertEqual(reopened.view(r.key), before)
 
     def test_v0_and_future(self):
         self.h.db.close()

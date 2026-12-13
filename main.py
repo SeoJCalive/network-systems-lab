@@ -1,12 +1,14 @@
 """Interactive terminal trace or batch experiment, using the same lab as the web UI."""
 import asyncio
 import json
-import signal
+import os
+import threading
 import sys
 from pathlib import Path
 
 from nw_sim.history import DEFAULT_DB
 from nw_sim.lab import Lab
+from nw_sim.platforms import on_interrupt
 from nw_sim.language import EVENTS, cli_parser, language, localize
 from nw_sim.scenario import MODES, PRESETS, examples, load
 from nw_sim.faults import FAULTS
@@ -14,8 +16,7 @@ from nw_sim.reliability import SCHEMES
 from nw_sim.routing import ROUTERS
 
 
-def command(lab, lang):
-    line = sys.stdin.readline().strip()
+def command(lab, lang, line):
     if not line or line == 'quit':
         for run in lab.runs:
             run.stop.set()
@@ -73,12 +74,23 @@ async def viewer(args, lang):
         mode = 'reliability'
     lab.start(scenario, mode, args.repetitions)
     loop = asyncio.get_running_loop()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, lambda: asyncio.create_task(lab.close()))
+    on_interrupt(lambda: asyncio.create_task(lab.close()))
     if sys.stdin.isatty():
         hint = 'send [flow [count]] | repeat flow ms | stop flow | {faults} (JSON) | clear A:T | quit'
         print(localize(hint, lang).format(faults=' / '.join(FAULTS)))
-        loop.add_reader(sys.stdin, command, lab, lang)
+        if os.name == 'nt':
+            # The Proactor loop cannot watch console handles. Keep all Lab access on the loop.
+            def read_commands():
+                while not lab.task.done():
+                    line = sys.stdin.readline().strip()
+                    if lab.task.done():
+                        break
+                    loop.call_soon_threadsafe(command, lab, lang, line)
+                    if not line or line == 'quit':
+                        break
+            threading.Thread(target=read_commands, daemon=True).start()
+        else:
+            loop.add_reader(sys.stdin, lambda: command(lab, lang, sys.stdin.readline().strip()))
     try:
         for run in lab.runs:
             index = 0
@@ -112,7 +124,7 @@ async def viewer(args, lang):
                         break
                     start = doc['next']
     finally:
-        if sys.stdin.isatty():
+        if os.name != 'nt' and sys.stdin.isatty():
             loop.remove_reader(sys.stdin)
         await lab.close()
     return int(any(r.status in ('error', 'limit') for r in lab.runs))
@@ -124,8 +136,8 @@ if __name__ == '__main__':
     parser = cli_parser(lang, description=localize(__doc__, lang),
                         epilog=localize('Use NSL_LANG=ko for Korean output.', lang))
     parser.add_argument('--example', choices=catalog,
-                        help='; '.join(f"{key}: {localize(item['name'], lang)} — {localize(item['description'], lang)}"
-                                       for key, item in catalog.items()))
+                        help='; '.join(f"{key}: {localize(item['name'], lang)} - {localize(item['description'], lang)}"
+                                       for key, item in catalog.items()).replace('–', '-'))
     parser.add_argument('scenario', nargs='?', type=Path)
     parser.add_argument('--output', type=Path, help=localize('New file for the JSON trace', lang))
     group = parser.add_mutually_exclusive_group()

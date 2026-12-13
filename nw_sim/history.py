@@ -2,6 +2,8 @@
 import base64
 import hashlib
 import json
+import os
+import sys
 import tempfile
 import secrets
 from contextlib import contextmanager
@@ -17,7 +19,13 @@ from pathlib import Path
 
 from .scenario import MODES, edge, flows, require, validate, validate_fault
 
-DEFAULT_DB = Path.home() / '.local/share/network-systems-lab/history.sqlite3'
+if os.name == 'nt':
+    DATA = Path(os.environ.get('LOCALAPPDATA') or Path.home() / 'AppData/Local')
+elif sys.platform == 'darwin':
+    DATA = Path.home() / 'Library/Application Support'
+else:
+    DATA = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share')
+DEFAULT_DB = DATA / 'network-systems-lab/history.sqlite3'
 HIDDEN = {'table', 'queue', 'pending', 'settled', 'control', 'flight', 'tx', 'reachable', 'dispatch', 'classify'}
 HIDDEN.update({'slot', 'signal', 'restoring', 'served'})
 COUNTERS = tuple(k for k, m in METRICS.items() if m.event)

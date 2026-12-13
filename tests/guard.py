@@ -30,7 +30,7 @@ def supervise(cmd):
         def fingerprint():
             return [(p.name, p.stat().st_mtime_ns, p.stat().st_size) for p in sorted(real.glob('history.sqlite3*'))]
         before = fingerprint()
-        proc = subprocess.Popen(cmd, env=dict(os.environ, HOME=home, TMPDIR=home, CUDA_VISIBLE_DEVICES=''))
+        proc = subprocess.Popen(cmd, env=dict(os.environ, HOME=home, XDG_DATA_HOME=home, TMPDIR=home, CUDA_VISIBLE_DEVICES=''))
         peak = count = 0
         try:
             while True:

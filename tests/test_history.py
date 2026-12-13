@@ -17,6 +17,7 @@ class HistoryTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.path = Path(directory.name) / 'test.sqlite'
         self.h = History(self.path)
+        self.addCleanup(self.h.db.close)
         self.s = load(PRESETS / 'triangle.json')
 
     def test_long_run_equal_timestamp_order_and_checkpoint_reopen(self):
@@ -37,6 +38,7 @@ class HistoryTests(unittest.TestCase):
         run.log('S', 'route', path=['S', 'T'])
         self.h.finish(run.summary())
         h = History(self.path)
+        self.addCleanup(h.db.close)
         after = h.view(run.key, 20, packet=9)
         for k in ('counts', 'nodes', 'links', 'log', 'at'):
             self.assertEqual(before[k], after[k])

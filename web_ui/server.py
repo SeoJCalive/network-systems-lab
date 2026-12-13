@@ -2,7 +2,6 @@
 import asyncio
 import json
 import mimetypes
-import signal
 import sqlite3
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
@@ -15,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 from nw_sim.compare import compare, conditions
 from nw_sim.history import DEFAULT_DB, History, unpack
 from nw_sim.lab import LOCAL, Lab
+from nw_sim.platforms import on_interrupt
 from nw_sim.language import EVIDENCE_TERMS, KOREAN, cli_parser, language, localize
 from nw_sim.scenario import PRESETS, MODES, examples, load, require, validate
 from nw_sim.faults import FAULTS
@@ -231,7 +231,9 @@ class Handler(BaseHTTPRequestHandler):
                 if file.parent != STATIC or not file.is_file():
                     self.send_error(404)
                     return
-                self.reply(200, file.read_bytes(), mimetypes.guess_type(file)[0])
+                # The Windows MIME registry may map .js to text/plain or omit .svg.
+                types = {'.js': 'text/javascript', '.svg': 'image/svg+xml', '.css': 'text/css'}
+                self.reply(200, file.read_bytes(), types.get(file.suffix) or mimetypes.guess_type(file)[0])
                 return
             req = self.server.api.request(url.path, query, body)
             result = asyncio.run_coroutine_threadsafe(req, self.server.loop).result(timeout=120)
@@ -253,7 +255,7 @@ def checkpointer(path, done):
             db.execute('PRAGMA wal_checkpoint(PASSIVE)').fetchone()
 
 
-async def serve(port, path=DEFAULT_DB):
+async def serve(port, path=DEFAULT_DB, *, ready=None):
     with (ThreadingHTTPServer((LOCAL, port), Handler) as server,
           ProcessPoolExecutor(1, mp_context=multiprocessing.get_context('spawn')) as renderer):
         server.api = API(path)
@@ -264,16 +266,22 @@ async def serve(port, path=DEFAULT_DB):
         maintenance.start()
         server.loop = asyncio.get_running_loop()
         stop = asyncio.Event()
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            server.loop.add_signal_handler(sig, stop.set)
+        server.daemon_threads = False
         thread = threading.Thread(target=server.serve_forever, args=(.1,))
         thread.start()
-        print(f'http://{LOCAL}:{server.server_port}', flush=True)
         try:
+            url = f'http://{LOCAL}:{server.server_port}'
+            if ready is None:
+                on_interrupt(stop.set)
+                print(url, flush=True)
+            else:
+                ready.set_result((url, lambda: server.loop.call_soon_threadsafe(stop.set)))
             await stop.wait()
         finally:
             server.shutdown()
             thread.join()
+            # Drain in-progress commands while the asyncio loop can still service them.
+            await asyncio.to_thread(server.server_close)
             done.set()
             maintenance.join()
             await server.api.lab.close()

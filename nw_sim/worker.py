@@ -10,6 +10,7 @@ import time
 from collections import defaultdict
 
 from .routing import ROUTERS
+from .platforms import precise_timers
 from .scenario import flows
 from .faults import FAULTS
 from .reliability import SCHEMES, scheme
@@ -50,7 +51,8 @@ class Node:
         self.tasks = set()
         self.rng = random.Random(f"{self.s['seed']}:{name}")
         self.queue = defaultdict(list)
-        path = os.path.join(config['directory'], name + '.sqlite') if self.s.get('remember', True) else ':memory:'
+        # Node IDs can be Windows device names or differ only in case.
+        path = os.path.join(config['directory'], name.encode().hex() + '.sqlite') if self.s.get('remember', True) else ':memory:'
         self.seen = sqlite3.connect(path, isolation_level=None)
         self.seen.execute('PRAGMA journal_mode=WAL')
         self.seen.execute('PRAGMA synchronous=NORMAL')
@@ -397,11 +399,16 @@ class Node:
                     self.emit('configured', revision=cmd['revision'], stamp=installed)
 
 
-async def main(name, listener, control):
-    reader, writer = await asyncio.open_connection(sock=socket.socket(fileno=int(control)))
+async def main(name, *fds):
+    if os.name == 'nt':
+        listener, control = (socket.fromshare(bytes.fromhex(data)) for data in json.load(sys.stdin.buffer))
+    else:
+        listener, control = (socket.socket(fileno=int(fd)) for fd in fds)
+    reader, writer = await asyncio.open_connection(sock=control)
     config = json.loads(await reader.readline())
     node = Node(name, writer, config)
-    await node.run(socket.socket(fileno=int(listener)), reader)
+    with precise_timers():
+        await node.run(listener, reader)
 
 
 if __name__ == '__main__':

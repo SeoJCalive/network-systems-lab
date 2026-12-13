@@ -1,5 +1,5 @@
 import asyncio
-import os
+from tests import exited
 import unittest
 
 from web_ui.server import API
@@ -109,8 +109,7 @@ class SandboxTests(unittest.IsolatedAsyncioTestCase):
         await self.command('stop')
         for event in batch['events']:
             if event['kind'] == 'ready':
-                with self.assertRaises(ProcessLookupError):
-                    os.kill(event['pid'], 0)
+                self.assertTrue(exited(event['pid']))
 
     async def test_restart_source_preserves_sequence_and_repeat_can_stop(self):
         await self.start()

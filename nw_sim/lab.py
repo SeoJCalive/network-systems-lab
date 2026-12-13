@@ -4,7 +4,6 @@ import contextlib
 import json
 import os
 import secrets
-import signal
 import socket
 import subprocess
 import sys
@@ -17,10 +16,31 @@ from copy import deepcopy
 from .history import DEFAULT_DB, History, totals, used_bytes
 from .scenario import MODES, PRESETS, flows, number, profiles, require, validate, validate_fault
 from .worker import send
+from .platforms import pause_process, precise_timers
 from .reliability import SCHEMES
 from .faults import FAULTS
 
 LOCAL = '127.0.0.1'
+
+
+def start_worker(name, listener, peer):
+    cmd = [sys.executable, '--worker'] if getattr(sys, 'frozen', False) else [sys.executable, '-m', 'nw_sim.worker']
+    cmd.append(name)
+    if os.name != 'nt':
+        fds = (listener.fileno(), peer.fileno())
+        return subprocess.Popen([*cmd, *map(str, fds)], pass_fds=fds, cwd=PRESETS.parent,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+    # Winsock duplicates must target an existing PID. Only the new worker reads this pipe.
+    proc = subprocess.Popen(cmd, cwd=PRESETS.parent, stdin=subprocess.PIPE,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    try:
+        with proc.stdin:
+            proc.stdin.write(json.dumps([sock.share(proc.pid).hex() for sock in (listener, peer)]).encode())
+    except OSError:
+        proc.kill()
+        proc.wait()
+        raise
+    return proc
 
 
 class Run:
@@ -181,11 +201,8 @@ class Run:
             parent, _ = server.accept()
             with parent:
                 reader, writer = await asyncio.open_connection(sock=parent.dup())
-            fds = (listener.fileno(), peer.fileno())
             try:
-                proc = subprocess.Popen([sys.executable, '-m', 'nw_sim.worker', name, *map(str, fds)],
-                                        pass_fds=fds, cwd=PRESETS.parent, stdin=subprocess.DEVNULL,
-                                        start_new_session=True)
+                proc = start_worker(name, listener, peer)
             except OSError:
                 writer.close()
                 raise
@@ -411,7 +428,7 @@ class Run:
             proc = self.processes[name]
             if name in pause and name not in self.paused:
                 stamps[name] = time.monotonic()
-                proc.send_signal(signal.SIGSTOP)
+                pause_process(proc, True)
                 self.paused.add(name)
                 self.log(name, 'pause', pauseId=self.revision)
                 for peer in profiles(self.scenario, name, []):
@@ -419,7 +436,7 @@ class Run:
                         send(self.channels[peer][0], dict(key=self.key, observe=name, pauseId=self.revision))
             elif name not in pause and name in self.paused:
                 stamps[name] = time.monotonic()
-                proc.send_signal(signal.SIGCONT)
+                pause_process(proc, False)
                 self.paused.remove(name)
                 self.log(name, 'resume')
             send(self.channels[name][0], dict(key=self.key, revision=self.revision,
@@ -588,7 +605,8 @@ class Lab:
                 run.status = 'skipped'
                 self.history.finish(run.summary())
             else:
-                await run.execute()
+                with precise_timers():
+                    await run.execute()
         removed = self.history.prune()
         self.runs = [r for r in self.runs if r.key not in removed]
 

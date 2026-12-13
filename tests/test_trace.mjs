@@ -45,7 +45,8 @@ const batch = (events) => ({ scenario, summary, events });
 // Production replay now lives in SQLite. Feed the same incremental fixtures through it.
 const snapshots = new WeakMap();
 function atTime(frame, at) {
-  const view = decode(JSON.parse(execFileSync('python3', ['-c', `
+  const python = process.platform === 'win32' ? 'python' : 'python3';
+  const view = decode(JSON.parse(execFileSync(python, ['-c', `
 import sys, json
 from nw_sim.history import History
 s = json.load(sys.stdin)

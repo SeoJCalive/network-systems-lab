@@ -4,6 +4,7 @@ import socket
 import unittest
 from pathlib import Path
 
+from tests import exited
 from nw_sim.lab import Lab, LOCAL, Run
 from nw_sim.history import History
 from nw_sim.scenario import PRESETS, load
@@ -185,5 +186,4 @@ class LiveTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(r.summary()['deliver'], len(matching(r, kind='deliver')))
             self.assertGreater(r.summary()['deliver'], 3)
             for event in matching(r, kind='ready'):
-                with self.assertRaises(ProcessLookupError):
-                    os.kill(event['pid'], 0)
+                self.assertTrue(exited(event['pid']))
