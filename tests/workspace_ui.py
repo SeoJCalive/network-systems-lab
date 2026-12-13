@@ -123,6 +123,9 @@ def exercise(page, url, language, output=None):
         click('#configure')
         capture('settings')
         click('#closeSettings')
+    click('[aria-controls=plan]')
+    if output:
+        capture('schedule')
     # Replace the preset schedule with a fault injected directly on the map.
     while locate('[data-remove]').count():
         locate('[data-remove]').first.click()
@@ -167,10 +170,12 @@ def exercise(page, url, language, output=None):
     click('.fault button:visible')
     expect(locate('.stopped')).to_have_count(0)
     if output:
+        click('[aria-controls=summaryLine]')
+        capture('recent')
         click('#logs')
         expect(locate('#eventList .event').first).to_be_visible()
         capture('timeline')
-        click('#logs')
+        click('[aria-controls=flows]')
         click('[data-id=Agent]')
         click('#expand')
         expect(locate('#observation')).to_contain_text('127.0.0.1:')

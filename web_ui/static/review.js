@@ -244,11 +244,10 @@ export function review(api, open, copy, scope) {
   const content = $('content'), listing = $('listing'), comparison = $('comparison');
   const chosen = new Set();
   let releaseMaps;
-  let query, offset, lastComparison, comparisonLanguage, version = 0, resultTitle, scroll = 0;
+  let query, offset, lastComparison, comparisonLanguage, version = 0, resultTitle;
   const error = (e) => { $('reviewError').textContent = e.message; };
   function show(page, title = '') {
     const main = document.querySelector('main');
-    if (!main.hidden) scroll = window.scrollY;
     main.hidden = page !== 'workbench';
     $('review').hidden = !title;
     $('trials').hidden = !!title || page !== 'results';
@@ -258,7 +257,7 @@ export function review(api, open, copy, scope) {
     $('reviewTitle').textContent = title;
     $('reviewError').textContent = '';
     for (const id of ['workbench','records','results']) $(id).setAttribute('aria-pressed',id===page);
-    window.scrollTo(0, main.hidden ? 0 : scroll);
+    content.scrollTop = 0;
     return ++version;
   }
   const back = () => show('workbench');
@@ -337,8 +336,7 @@ export function review(api, open, copy, scope) {
         ${batch && data.runs.length>3 ? `<select id="round" aria-label="${tr('run_number')}">${data.runs.map((r,i) => i%3?'':`<option value="${i}">${tr('run_3', i/3+1)}</option>`).join('')}</select>`:''}</div>
         <div id="matched"></div><details class="allMetrics"><summary>${tr('all_metrics_and_settings')}</summary>
         ${batch ? trials(data) : pair(data.runs, data.faults.length)}
-        </details>
-        <p class="note">${tr('arrival_rates_count_only_time_spent_sending')}</p>`;
+        <p class="note">${tr('arrival_rates_count_only_time_spent_sending')}</p></details>`;
       releaseMaps = comparisonMaps(api,data,batch);
       comparisonLanguage = language;
     } catch (e) {
@@ -422,7 +420,7 @@ export function review(api, open, copy, scope) {
     if (!lastComparison) return;
     const round = $('round')?.value, time = $('aligned')?.value;
     const expanded = comparison.querySelector('.allMetrics')?.open;
-    const y = window.scrollY;
+    const y = content.scrollTop;
     await compare(...lastComparison);
     if (round != null && $('round')) {
       $('round').value = round;
@@ -433,16 +431,16 @@ export function review(api, open, copy, scope) {
       $('aligned').oninput();
     }
     if (expanded) comparison.querySelector('.allMetrics')?.setAttribute('open', '');
-    window.scrollTo(0, y);
+    content.scrollTop = y;
   }
   async function localize() {
     if ($('review').hidden) return;
     if (!comparison.hidden) return relocalizeComparison();
     const manage = $('manage')?.open;
-    const y = window.scrollY;
+    const y = content.scrollTop;
     await list(offset);
     if (manage) $('manage')?.setAttribute('open', '');
-    window.scrollTo(0, y);
+    content.scrollTop = y;
   }
   return { list, back, localize, setup: () => show('results'), modes: (id) => compare(`batch=${id}`) };
 }

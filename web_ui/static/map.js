@@ -101,8 +101,9 @@ export function topology(root, s, clear) {
     position();
   }
   function pan(x,y) {
-    cx -= x*width/scale/root.clientWidth;
-    cy -= y*height/scale/root.clientHeight;
+    const rect = root.getBoundingClientRect();
+    cx -= x*width/scale/rect.width;
+    cy -= y*height/scale/rect.height;
     position();
   }
 

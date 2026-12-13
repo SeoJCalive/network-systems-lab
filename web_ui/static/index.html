@@ -31,6 +31,8 @@
         <button id="records" aria-pressed="false">@records</button>
         <button id="results" aria-pressed="false">@compare</button>
       </div>
+      <button id="more" popovertarget="overflow" aria-label="@more" title="@more" hidden>⋯</button>
+      <div id="overflow" popover></div>
       <select id="language" aria-label="@language" disabled></select>
     </header>
     <div id="notice" role="alert" hidden></div>
@@ -130,40 +132,51 @@
       </aside>
         </div>
         <div id="validation" role="alert"></div>
-        <div class="row" id="startHere"><b id="intro"></b><span id="nextStep"></span><button id="bottleneck" hidden>@open_bottleneck_example</button></div>
       </section>
-      <section class="traffic" aria-label="@packet_sending">
-        <div id="shares" class="row"></div>
-        <div class="row sender">
-          <strong id="pair"></strong>
-          <label id="scopeBar">@flow <select id="flow"></select></label>
-          <button id="configure">@flow_and_network_settings</button>
-          <select id="delivery" aria-label="@send_mode">
-            <option value="single">@single</option>
-            <option value="batch">@batch</option>
-            <option value="repeat">@repeat</option>
-          </select>
-          <label id="batch" hidden><input id="amount" aria-label="@batch_size" type="number" min="2" max="20" value="3" required /> @packets_3</label>
-          <label id="repeat" hidden><input id="interval" aria-label="@repeat_interval" type="number" min="100" max="10000" value="500" required /> @ms_intervals_2</label>
-          <button id="send" disabled>@send</button>
+      <section id="history">
+        <div class="rail row">
+          <div id="tabs" class="row">
+            <button aria-controls="flows">@flow</button>
+            <button aria-controls="plan">@schedule</button>
+            <button aria-controls="journey">@hop_history</button>
+            <button aria-controls="summaryLine">@recent_events</button>
+            <button aria-controls="logPanel" id="logs">@timeline_all_events</button>
+          </div>
+          <div id="seek" class="row"><b>@run_time</b><strong id="instant"></strong><div><div id="marks"></div><input type="range" id="moment" min="0" step="1" aria-label="@map_time"><div id="scale"></div></div></div>
         </div>
-        <div class="result">
-          <output id="packet"></output>
+        <div id="flows">
+          <div class="row" id="startHere"><b id="intro"></b><span id="nextStep"></span><button id="bottleneck" hidden>@open_bottleneck_example</button></div>
+          <section class="traffic" aria-label="@packet_sending">
+            <div id="shares" class="row"></div>
+            <div class="row sender">
+              <strong id="pair"></strong>
+              <label id="scopeBar">@flow <select id="flow"></select></label>
+              <button id="configure">@flow_and_network_settings</button>
+              <select id="delivery" aria-label="@send_mode">
+                <option value="single">@single</option>
+                <option value="batch">@batch</option>
+                <option value="repeat">@repeat</option>
+              </select>
+              <label id="batch" hidden><input id="amount" aria-label="@batch_size" type="number" min="2" max="20" value="3" required /> @packets_3</label>
+              <label id="repeat" hidden><input id="interval" aria-label="@repeat_interval" type="number" min="100" max="10000" value="500" required /> @ms_intervals_2</label>
+              <button id="send" disabled>@send</button>
+            </div>
+            <div class="result">
+              <output id="packet"></output>
+            </div>
+          </section>
+          <div id="flowState" hidden><output id="route"></output><span id="totals"></span></div>
         </div>
-      </section>
-      <div id="flowState" hidden><output id="route"></output><span id="totals"></span></div>
-      <section id="plan">
-        <div class="row"><h2>@schedule</h2><label>@start <input id="sendAt" type="number" min="0" step="0.001" required value="1"> @s_19</label>
-          <button id="scheduleSend">@schedule_send</button><button id="scheduleFault">@schedule_fault_2</button></div>
-        <div id="plans"></div>
-      </section>
-      <section id="history" hidden>
+        <section id="plan">
+          <div class="row"><h2>@schedule</h2><label>@start <input id="sendAt" type="number" min="0" step="0.001" required value="1"> @s_19</label>
+            <button id="scheduleSend">@schedule_send</button><button id="scheduleFault">@schedule_fault_2</button></div>
+          <div id="plans"></div>
+        </section>
         <section id="journey" hidden>
           <div class="row"><h2>@hop_history</h2><span id="retriesNote"></span><button id="previousHop">@previous_hop</button><button id="nextHop">@next_hop_2</button></div>
           <div id="steps"></div>
         </section>
-        <div id="seek" class="row"><b>@run_time</b><strong id="instant"></strong><div><div id="marks"></div><input type="range" id="moment" min="0" step="1" aria-label="@map_time"><div id="scale"></div></div></div>
-        <div class="row" id="summaryLine"><b>@recent_events</b><div id="recent"></div><button id="logs" aria-expanded="false">@timeline_all_events</button></div>
+        <div class="row" id="summaryLine"><b>@recent_events</b><div id="recent"></div></div>
         <div id="logPanel" hidden>
         <section class="timeline" aria-label="@timeline">
           <div class="row"><h2>@timeline</h2><strong id="clock"></strong><span class="legend"><span>@dashed_scheduled</span>　<span>@solid_applied</span></span></div>

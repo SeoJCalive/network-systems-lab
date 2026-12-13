@@ -149,13 +149,69 @@ $('moment').oninput = e => {
   const time = +e.target.value;
   scrub(time);
 };
-$('logs').onclick = () => {
-  const open = $('logPanel').hidden;
-  $('logPanel').hidden = !open;
-  $('logs').setAttribute('aria-expanded', open);
-  $('logs').textContent = open ? tr('collapse') : tr('timeline_all_events');
-  if (open) $('logPanel').scrollIntoView({block:'nearest'});
-};
+const header = document.querySelector('header');
+const secondary = ['save', 'open', 'new', 'results', 'records', 'copy', 'draft', 'example'].map($);
+function fitHeader() {
+  const menu = $('overflow');
+  const visible = secondary.filter(b => !b.hidden && getComputedStyle(b.parentElement).display !== 'none');
+  for (const b of secondary) b.classList.remove('icon', 'folded');
+  $('more').hidden = true;
+  const crowded = () => header.scrollWidth > header.clientWidth;
+  for (const b of visible) {
+    if (!crowded()) break;
+    b.title = b.textContent;
+    b.classList.add('icon');
+  }
+  const folded = [];
+  for (const b of visible) {
+    if (!crowded()) break;
+    if (!b.offsetWidth || b.id === 'example') continue;
+    $('more').hidden = false;
+    b.classList.add('folded');
+    folded.push(b);
+  }
+  if (crowded()) header.classList.add('compact');
+  if (!folded.length && menu.matches(':popover-open')) menu.hidePopover();
+  menu.replaceChildren(...folded.map(b => {
+    const item = document.createElement('button');
+    item.textContent = b.textContent;
+    item.disabled = b.disabled;
+    item.onclick = () => { menu.hidePopover(); b.click(); };
+    return item;
+  }));
+}
+
+function fitWindow() {
+  const scale = Math.min(1, innerWidth / 1280, innerHeight / 720);
+  document.body.style.zoom = scale;
+  document.body.style.height = (innerHeight / scale) + 'px';
+  header.classList.remove('compact');
+  fitHeader();
+  placeExamples();
+}
+window.addEventListener('resize', fitWindow);
+fitWindow();
+
+const tabs = [...$('tabs').children];
+let activeTab, tabMode;
+function selectTab(id) {
+  activeTab = id;
+  for (const button of tabs) {
+    const panel = button.getAttribute('aria-controls');
+    $(panel).hidden = panel !== id;
+    button.setAttribute('aria-pressed', panel === id);
+  }
+}
+for (const button of tabs) button.onclick = () => selectTab(button.getAttribute('aria-controls'));
+
+function updateTabs(frozen) {
+  const mode = trace ? 'trace' : frozen ? 'run' : 'edit';
+  $('seek').hidden = !frame;
+  const available = {flows: !trace, plan: !frozen, journey: !!trace, summaryLine: !!frame, logPanel: !!frame};
+  for (const button of tabs) button.hidden = !available[button.getAttribute('aria-controls')];
+  if (tabMode !== mode || !available[activeTab]) selectTab(trace ? 'journey' : 'flows');
+  tabMode = mode;
+}
 $('untrace').onclick = () => {
   packetId = trace = null;
   cursor = beforeTrace;
@@ -305,8 +361,9 @@ function placeExamples() {
   const menu = $('examples');
   if (!menu.matches(':popover-open')) return;
   const rect = $('example').getBoundingClientRect();
-  menu.style.top = Math.min(rect.bottom + 6, innerHeight - menu.offsetHeight - 8) + 'px';
-  menu.style.left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, rect.left)) + 'px';
+  const zoom = Number(document.body.style.zoom);
+  menu.style.top = Math.min(rect.bottom / zoom + 6, innerHeight / zoom - menu.offsetHeight - 8) + 'px';
+  menu.style.left = Math.max(8, Math.min(innerWidth / zoom - menu.offsetWidth - 8, rect.left / zoom)) + 'px';
 }
 $('examples').onbeforetoggle = ({ newState, target }) => {
   if (newState === 'open') {
@@ -315,7 +372,7 @@ $('examples').onbeforetoggle = ({ newState, target }) => {
   }
 };
 $('examples').ontoggle = placeExamples;
-window.addEventListener('resize', placeExamples);
+
 function openExample(name) {
   if (!name || locked()) return;
   if ($('examples').matches(':popover-open')) $('examples').hidePopover();
@@ -675,9 +732,9 @@ function render() {
   const faults = running ? activeFaults(view) : [];
   if (!packetId) trace = null;
   main.classList.toggle('tracing', !!trace);
-  $('journey').hidden = $('traceTitle').hidden = $('hopNote').hidden = !trace;
+  $('traceTitle').hidden = $('hopNote').hidden = !trace;
   panel.hidden = !selected && (!settingsOpen || frozen);
-  const obstructs = selected && (faults.some(f => affects(f,selected)) || innerWidth < 1160 || innerHeight < 830);
+  const obstructs = selected && (faults.some(f => affects(f,selected)) || document.body.clientHeight < 830);
   main.classList.toggle('docked', !panel.hidden && (!running || expanded || applying || obstructs || s.nodes.length >= 10));
   main.classList.toggle('editing', !frozen);
   $('near').hidden = !selected || selected === partition;
@@ -692,7 +749,7 @@ function render() {
     panel.classList.toggle('lower', item.offsetTop < graph.clientHeight * .43);
   }
   update('incidents', faults.map(f => `<div class="row" data-kind="${f.type}"><b>${targetText(f.target)} · ${faultText(f)}</b>${f.duration ? tr('until_s', seconds(f.at+f.duration)) : live() ? `<button data-clear="${f.fid}" ${pending ? 'disabled' : ''}>${catalog.faults[f.type].clear}</button>` : ''}</div>`).join(''));
-  $('history').hidden = !frame;
+  updateTabs(frozen);
   $('partition').hidden = !!archive || !!batchId;
   $('partition').disabled = s.nodes.length < 2 || (frozen && !live()) || !!pending;
   $('return').hidden = !past && !archive;
@@ -772,7 +829,6 @@ function render() {
   $('edit').hidden = frozen || selected === partition;
   $('inspect').hidden = !running;
   $('when').hidden = !frozen;
-  $('plan').hidden = frozen;
   if (!frozen) plans();
   let invalid = frozen ? '' : validation();
   if (selected && !running && frozen) $('apply').disabled = true;
@@ -818,6 +874,7 @@ function render() {
   update('packet', !past && badAmount ? ($('batch').hidden ? tr('interval_100_10_000_ms') : tr('batch_2_20_packets')) : latest
     ? `${tr('s_2', seconds(latest.t), latest.kind === 'deliver' ? `<span class="arrival">${tr('arrived_ms', latest.ms)}</span>` : latest.kind === 'send' ? tr('transmission') : tr('retry_limit_reached'))}<button data-packet="${latest.id}" data-flow="${latest.flow || ''}">${tr('trace', latest.flow || '', latest.id)}</button>`
     : running ? tr('no_packets_sent_yet') : '');
+  fitHeader();
   if (batchId) for (const button of main.querySelectorAll('[data-packet]')) button.disabled = true;
 }
 
@@ -1026,7 +1083,6 @@ function localizeOptions() {
   if (rule) $('parameter').textContent = rule.parameter;
   if (selected) $('remove').textContent = node(selected) ? tr('delete_node') : tr('delete_link');
   $('near').dataset.short = tr('nearby');
-  $('logs').textContent = $('logPanel').hidden ? tr('timeline_all_events') : tr('collapse');
   placeExamples();
 }
 
@@ -1099,7 +1155,7 @@ async function poll(initial = false) {
       if (!trace) {
         hop = 0;
         map.fit();
-        if (!$('logPanel').hidden) $('logs').click();
+        selectTab('flows');
         cursor = next.log.find(e => e.kind === 'send')?.t ?? next.log[0]?.t ?? next.at;
       }
       frame = next;
