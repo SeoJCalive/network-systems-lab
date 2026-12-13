@@ -1,7 +1,7 @@
 import { states, seconds, pathText, targetText, faultText } from './copy.js';
 
 const $ = (id) => document.getElementById(id);
-import { modes, catalog, gauge } from './copy.js';
+import { modes, catalog, gauge, symbol } from './copy.js';
 import { topology } from './map.js';
 import { observe, activeFaults } from './trace.js';
 const ms = (value, fallback = '없음') => value == null ? fallback : `${+value.toFixed(2)} ms`;
@@ -53,7 +53,7 @@ const size = (bytes) => bytes == null ? '기록 없음' : bytes < 1048576 ? `${M
 
 function record(r) {
   return `<div class="record"><label><input type="checkbox" aria-label="${when(r)} 비교 선택" value="${r.key}"><b></b></label>
-    <div><b>${r.flowCount > 1 ? '흐름 '+r.flowCount : r.source+' → '+r.sink} · ${modes[r.mode]} · ${catalog.reliability[r.reliability]}</b><small>${when(r)}</small>${r.recordingError != null ? `기록 중단 ${seconds(r.recordingError)}초` : ''}</div>
+    <div><b>${r.flowCount > 1 ? '흐름 '+r.flowCount : r.source+' → '+r.sink} · ${symbol(r.mode)}${modes[r.mode]} · ${symbol(r.reliability)}${catalog.reliability[r.reliability]}</b><small>${when(r)}</small>${r.recordingError != null ? `기록 중단 ${seconds(r.recordingError)}초` : ''}</div>
     <div>노드 ${r.nodes} · 링크 ${r.links}<small>${states[r.status]} · ${seconds(r.elapsed)}초</small></div>
     <div>도착 ${r.deliver ?? '—'} / ${r.send ?? '—'} ${gauge(r.deliver,r.send)}<small>평균 지연 ${ms(r.latency, '—')}</small></div>
     <div class="row"><button data-open="${r.key}">지도 열기 ›</button><details><summary>더보기</summary>
@@ -189,11 +189,11 @@ function comparisonMaps(api, data, batch) {
     const peak = Math.max(...runs.map(r => comparable(r) ? r[metric] || 0 : 0));
     const delta = batch ? '회차별 측정값' : [aligned && gaps('route') && `경로 변경 · ${gaps('route')}`,gaps(metric) && `첫 도착 · ${gaps(metric)}`].filter(Boolean).join('　　 ') || '같은 기준으로 잴 수 있는 값이 없습니다.';
     const amount = new Set(runs.map(r => r.send)).size > 1;
-    root.innerHTML = `<div class="conditions">${changes.length ? '다른 조건 · '+changes.join(', ') : batch ? '같은 망에서 방식만 변경' : '시작 조건 동일'}${amount ? '　/　실제 전송량 다름' : ''}</div>
+    root.innerHTML = `<div class="conditions">${changes.length ? '다른 조건 · '+changes.map(name => `<span>${name}</span>`).join(', ') : batch ? '같은 망에서 방식만 변경' : '시작 조건 동일'}${amount ? '　/　실제 전송량 다름' : ''}</div>
       <div class="row together"><b>함께 보기　<output id="relative"></output></b>
       <label><span>${+seconds(low)}초</span><input type="range" id="aligned" min="${low}" max="${high}" step="1" aria-label="공통 시각"><span>${+seconds(high)}초</span></label><button id="change">다음 변화 ›</button></div>
       <div class="maps" style="--columns:${runs.length}">${runs.map((r,i) => `<section>
-        <div class="row spread"><h2>${batch ? '' : i?'상대　':'기준　'}${labels[r.variant]}</h2><button data-open="${r.key}">기록 열기 ›</button></div>
+        <div class="row spread"><h2>${batch ? '' : i?'상대　':'기준　'}${symbol(r.variant)}${labels[r.variant]}</h2><button data-open="${r.key}">기록 열기 ›</button></div>
         <div class="mini"><div class="graph" inert></div></div><div class="paths"></div>
         <div class="row spread">${aligned ? '장애 후 보낸 패킷 중 첫 도착' : '첫 도착'}<b>${r.arrival?'#'+r.arrival+'　':''}${aligned ? recovery(r) : ms(r.firstArrival)} ${comparable(r) ? gauge(r[metric],peak) : ''}</b></div>
         </section>`).join('')}</div><div class="row spread delta"><strong>${delta}</strong><button data-copy="${runs[0].key}">첫 기록 조건 복사</button></div>`;

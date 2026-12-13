@@ -1,4 +1,4 @@
-import { catalog, configure, modes, states, kinds, faultText, pathText, targetText, seconds, gauge } from './copy.js';
+import { catalog, configure, modes, states, kinds, faultText, pathText, targetText, seconds, gauge, symbol } from './copy.js';
 import { edge, observe, packetTrace, activeFaults, affects } from './trace.js';
 import { review, download } from './review.js';
 import { nodeDetails, linkDetails, nodeBrief, linkBrief } from './inspector.js';
@@ -721,10 +721,11 @@ function render() {
   $('undo').disabled = frozen || !undo.length;
   for (const action of ['add', 'connect']) $(action).setAttribute('aria-pressed', tool === action);
   graph.dataset.tool = tool || '';
-  $('counts').textContent = `노드 ${s.nodes.length} · 링크 ${s.links.length}`;
+  update('counts', `노드 ${s.nodes.length}${gauge(s.nodes.length,30)} · 링크 ${s.links.length}${gauge(s.links.length,60)}`);
   $('startHere').hidden = frozen || !!view || !!selected || !!tool || s.nodes.length < 2;
   $('networkName').textContent = exampleName || (archive ? '기록 재생' : draft ? '초안' : s.nodes.length ? `내 망 · ${s.nodes.length}` : '새 망');
-  $('context').textContent = `${modes[mode]}　/　${catalog.reliability[s.reliability || 'hop']}`;
+  const policy = s.reliability || 'hop';
+  update('context', `${symbol(mode)}${modes[mode]}　/　${symbol(policy)}${catalog.reliability[policy]}`);
   $('intro').textContent = `${current().source} → ${current().destination}`;
   $('bottleneck').hidden = !!exampleName || !examples?.bottleneck;
   const automatic = flows().some(f => f.pattern.type !== 'manual') || s.sends?.length || s.repeats?.length;
@@ -767,7 +768,7 @@ function render() {
       const rule = catalog.reliability[x.reliability || s.reliability || 'hop'];
       return `${x.id} · ${n.status === 'running' ? pathText(n.tables[x.id]?.path || []) : states[n.status]}　${rule} · 출발지 ACK 대기 ${waiting} · 최근 ${group.rate}건/초 ${gauge(group.rate,rate)}`;
     }).join('\n') : frozen ? '확인 중' : '실행 후 표시');
-  $('pair').textContent = `${f.id} · ${f.source || '—'} → ${f.destination || '—'}`;
+  update('pair', `<b>${f.id}</b> · <span>${f.source || '—'}</span> → <span>${f.destination || '—'}</span>`);
 
 
   update('shares', view && flows().length > 1 ? '최근 2초 도착 ' + Object.entries(groups).map(([id,x]) =>
@@ -857,9 +858,9 @@ $('scheduleFault').onclick = () => {
   $('type').focus();
 };
 $('axis').onchange = () => {
-  $('trialOrder').textContent = $('axis').value === 'reliability'
-    ? `${modes[mode]} · 모든 흐름에 ${Object.values(catalog.reliability).join(' → ')} 순으로 적용합니다.`
-    : Object.values(modes).join(' → ') + ' 순으로 같은 조건에서 실행합니다.';
+  $('trialOrder').innerHTML = $('axis').value === 'reliability'
+    ? `${symbol(mode)}${modes[mode]} · 모든 흐름에 ${Object.entries(catalog.reliability).map(([k,v]) => symbol(k)+v).join(' → ')} 순으로 적용합니다.`
+    : Object.entries(modes).map(([k,v]) => symbol(k)+v).join(' → ') + ' 순으로 같은 조건에서 실행합니다.';
 };
 $('modes').onclick = () => {
   $('axis').onchange();
@@ -995,7 +996,16 @@ async function poll(initial = false) {
       }));
     }
     presets ??= await api('presets');
-    examples ??= await api('examples');
+    if (!examples) {
+      examples = await api('examples');
+      for (const button of $('examples').children) {
+        const { nodes, links } = examples[button.dataset.example];
+        const points = new Map(nodes.map(n => [n.id,n]));
+        const lines = links.map(({a,b}) => `<path d="M${points.get(a).x} ${points.get(a).y}L${points.get(b).x} ${points.get(b).y}"/>`);
+        const dots = nodes.map(n => `<circle cx="${n.x}" cy="${n.y}" r="52"/>`);
+        button.insertAdjacentHTML('afterbegin',`<svg aria-hidden="true" viewBox="-30 -20 1020 420">${lines.join('')}${dots.join('')}</svg>`);
+      }
+    }
     const query = new URLSearchParams({ limit: eventLimit });
     if (archive) query.set('key', archive);
     windowQuery(query, archive || frame?.summary.key);
