@@ -187,6 +187,7 @@ main:not(.editing) .tools :is(#add,#connect,#layout,#undo,#counts) { display:non
 .graph line.hit { stroke:transparent; stroke-width:24; cursor:pointer; }
 .graph line.pulse { pointer-events:none; opacity:0; stroke:#f35b25; stroke-width:12; stroke-linecap:round; stroke-dasharray:.2 3.8 .2 110; }
 .graph:not(.monitor) .pulse,.following .pulse { display:none; }
+.graph { --dot:10px; --label-gap:11px; --arrow:1; }
 .graph path { stroke:var(--signal); stroke-width:3; stroke-linecap:round; stroke-linejoin:round; fill:none; pointer-events:none; }
 .graph line:is(.offline,.incident) ~ path { stroke:var(--amber); }
 .graph line.hop ~ path { stroke:var(--ink); }
@@ -208,17 +209,19 @@ main:not(.editing) .tools :is(#add,#connect,#layout,#undo,#counts) { display:non
 .node strong:empty { position:absolute; inset:18%; background:currentColor; mask:url(router.svg) center / contain no-repeat; }
 .terminal strong:empty { mask-image:url(sink.svg); }
 .source strong:empty { mask-image:url(source.svg); }
-.node.running::after { content:''; position:absolute; pointer-events:none; right:1%; top:1%; width:17%; aspect-ratio:1; border-radius:50%; background:#187854; box-shadow:0 0 0 2px var(--field); }
-.node small { position:absolute; font-size:17px; font-weight:650; line-height:1.3; top:calc(100% + 7px); left:50%; transform:translateX(-50%); color:var(--ink); background:var(--field); box-shadow:0 0 0 1px var(--field); }
-.upper.node small { top:auto; bottom:calc(100% + 6px); }
-.item .pick[aria-pressed=true] { outline:2px solid var(--signal); outline-offset:4px; }
+.node.running::after { content:''; position:absolute; pointer-events:none; right:0; top:0; width:var(--dot); aspect-ratio:1; border-radius:50%; background:#187854; box-shadow:0 0 0 2px var(--field); }
+.node small { position:absolute; font-size:17px; font-weight:650; line-height:1.2; top:calc(100% + var(--label-gap)); left:50%; transform:translateX(-50%); color:var(--ink); background:var(--field); box-shadow:0 0 0 3px var(--field); border-radius:2px; }
+.terminal:not(.upper) small { margin-top:5px; }
+.upper.node small { top:auto; bottom:calc(100% + var(--label-gap)); }
+.node .pick[aria-pressed=true] { outline:2px solid var(--signal); outline-offset:4px; }
 .node:not(.stopped) .pick[aria-pressed=true] { --rim:var(--ink); --face:var(--accent); --light:var(--ink); }
 .node .pick:hover,.node .pick:focus-visible { border-color:var(--ink); filter:contrast(1.2); }
 .graph .pick:focus-visible { outline:2px dashed var(--ink); outline-offset:4px; }
-.link .pick { min-height:28px; border:1px solid var(--keyline); padding:0 7px; border-radius:6px; font-weight:500; background:var(--panel); color:var(--ink); box-shadow:0 1px #989391,0 2px 4px #2e21341a; }
+.link .pick { min-height:30px; border:1px solid var(--keyline); padding:4px 10px; border-radius:7px; font-weight:500; line-height:1.4; gap:3px; background:var(--panel); color:var(--ink); box-shadow:0 1px #989391,0 2px 4px #2e21341a; }
+.link .pick small:empty { display:none; }
 .monitor .link .pick,.dense .link .pick { width:24px; opacity:0; }
 .monitor .link .pick:focus-visible,.monitor .link .pick[aria-pressed=true],.dense .link .pick:focus-visible { opacity:1; width:auto; }
-.link .pick[aria-pressed=true] { background:var(--accent); color:var(--onaccent); }
+.link .pick[aria-pressed=true] { background:var(--accent); color:var(--onaccent); border-color:var(--ink); box-shadow:0 1px var(--ink),0 3px 5px #2e213428; }
 .link .pick[aria-pressed=true] small { color:inherit; }
 .fault { display:flex; gap:8px; align-items:center; white-space:nowrap; font-size:14px; font-weight:bold; color:var(--amber); background:var(--field); position:absolute; left:calc(100% + 16px); bottom:calc(100% - 4px); }
 .killed .fault,.link[data-fault=cut] .fault { color:var(--alarm); }
@@ -239,7 +242,8 @@ main:not(.editing) .tools :is(#add,#connect,#layout,#undo,#counts) { display:non
 }
 .link:has(.pick[aria-pressed=true])::before { left:0; top:0; }
 .east .fault { left:auto; right:calc(100% + 16px); }
-.link .fault { bottom:calc(100% + 4px); left:50%; right:auto; transform:translateX(-50%); }
+.link .fault { bottom:calc(100% + 10px); left:50%; right:auto; transform:translateX(-50%); }
+.graph.dense,.mini .graph { --dot:7px; --label-gap:8px; --arrow:.8; }
 #incidents { max-height:120px; overflow:auto; }
 #incidents>div { padding:8px var(--pad); border-bottom:var(--rule); justify-content:space-between; }
 .dense .node .pick { width:28px; height:28px; min-height:0; font-size:13px; }
@@ -464,8 +468,8 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   .observing .surface { height:clamp(470px,62dvh,850px); }
   .observing .graph { inset:50px 2% 60px; }
   .observing.docked .tools { right:396px; }
-  .docked .fault { font-size:12px; gap:3px; }
-  .docked .fault button { padding-inline:5px; }
+  .docked .fault { font-size:13px; gap:8px; }
+  .docked .fault button { padding-inline:8px; }
   #incidents>div:not([data-kind=partition]) { display:none; }
   #incidents { position:absolute; right:0; bottom:0; background:var(--panel); }
   .surface:has(.dense) #incidents>div { display:flex; }
@@ -489,7 +493,10 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   #find { width:119px; margin-left:auto; }
   .surface { height:auto !important; flex-direction:column; }
   .canvas { flex:none; height:clamp(270px,39dvh,430px); }
-  .graph { inset:0 0 48px; }
+  .graph { inset:0 0 48px; --dot:6px; --arrow:.7; --label-gap:8px; }
+  .graph.dense,.mini .graph { --dot:5px; --arrow:.6; --label-gap:5px; }
+  .node.running::after { box-shadow:0 0 0 1.5px var(--field); }
+  .terminal:not(.upper) small { margin-top:3px; }
   .viewport { bottom:8px; }
   #hint { font-size:12px; flex:1; }
   .node .pick { width:25px; min-height:0; height:25px; font-size:13px; }
@@ -506,7 +513,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   .graph .item::before { scale:.78; }
   .graph .fault { display:none; }
   .graph .node .pick::before { position:absolute; content:''; inset:-7px; }
-  .link .pick { font-size:11px; padding:0 2px; min-height:22px; }
+  .link .pick { font-size:11px; padding:3px 6px; min-height:24px; border-radius:6px; }
   .graph:has(.node:nth-last-child(6)) .link .pick:not([aria-pressed=true],:focus-visible) { width:18px; opacity:0; }
   .dense .node .pick { width:18px; height:18px; }
   main .surface aside,main:not(.docked) .surface aside {
@@ -544,9 +551,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   body:has(main.observing:not([hidden])) #run::before { margin-right:4px; }
   body:has(main[hidden]) header { min-height:0; }
   body:has(#comparison:not([hidden])):has(#review:not([hidden])) header { display:none; }
-  .surface .dense .node small { font-size:11px; top:calc(100% + 2px); bottom:auto; }
-  .surface .dense .upper.node small { top:auto; bottom:calc(100% + 2px); }
-  .surface .dense .node small { line-height:1.1; }
+  .surface .dense .node small { font-size:11px; line-height:1.1; box-shadow:0 0 0 2px var(--field); }
   .observing .tools { padding-right:104px; gap:8px; }
   .observing .tools button,.observing .tools select { font-size:12px; padding-inline:9px; }
   .observing .tools #find { width:112px; padding-right:23px; }
@@ -648,9 +653,8 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   .mini { height:154px; margin-block:0; }
   #content .mini .node .pick { width:21px; height:21px; min-height:0; padding:0; }
   #content .mini .terminal .pick { height:17px; }
-  .mini .node small { font-size:11px; top:calc(100% + 3px); }
-  .mini .upper.node small { bottom:calc(100% + 2px); top:auto; }
-  .mini .graph { inset:0 2%; }
+  .mini .node small { font-size:11px; }
+  .mini .graph { inset:8px 2%; }
   .paths,.paths b,.paths span,.maps .row { font-size:12px; min-height:0; padding-block:2px; }
   .delta { font-size:14px; padding-block:7px; }
   .delta strong { text-wrap:balance; }

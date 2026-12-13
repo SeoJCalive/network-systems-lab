@@ -163,7 +163,7 @@ export function topology(root, s, clear) {
       box.classList.toggle('upper', py < -root.clientHeight*.18);
       box.classList.toggle('east', px > root.clientWidth*.24);
       if (!point) {
-        entry.arrow.setAttribute('transform', `translate(${px+root.clientWidth/2},${py+root.clientHeight/2}) rotate(${entry.angle})`);
+        entry.arrow.style.transform = `translate(${px+root.clientWidth/2}px,${py+root.clientHeight/2}px) rotate(${entry.angle}deg) scale(var(--arrow))`;
       }
       if (point && dense) {
         const crowded = labels.some(([x,y]) => Math.abs(px-x)<44 && Math.abs(py-y)<22);
