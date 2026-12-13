@@ -695,7 +695,10 @@ function render() {
     $('status').textContent = '실행 중 · 초안';
     $('run').textContent = '중지 후 새로 실행';
   }
-  if (batchId && busy) $('status').textContent = `${progress} · ${$('mode').selectedOptions[0].text} · ${states[r?.status] || states.starting}`;
+  if (batchId && busy) {
+    const [round,total] = String(progress).split('/').map(Number);
+    update('status', `${gauge(round,total,total)}${progress} · ${$('mode').selectedOptions[0].text} · ${states[r?.status] || states.starting}`);
+  }
   $('run').disabled = !!past || !!pending || ((!busy || draft) && !!validation());
   $('run').hidden = !!archive || !!past;
   $('records').disabled = !!pending;
@@ -820,7 +823,10 @@ function lastPlan() {
   return end;
 }
 function plans() {
-  const end = Math.max(1, s.duration || 0, lastPlan());
+  const patterns = flows().map(f => f.pattern);
+  const openEnds = patterns.filter(p => p.type === 'repeat' && !p.until);
+  const end = Math.max(1, s.duration || 0, lastPlan(), ...patterns.map(p => p.at || 0),
+    ...openEnds.map(p => s.duration || p.at + p.interval));
   const strip = (at, until = at) => `<i aria-hidden="true" class="period" style="--at:${100*at/end}%;--span:${100*(until-at)/end}%"></i>`;
   const items = s.faults.map((f, i) => `<div>${strip(f.at,f.at+f.duration)}${seconds(f.at)}–${seconds(f.at + f.duration)}초
     <b>${targetText(f.target)} · ${faultText(f)}</b><button data-remove="${i}">삭제</button></div>`);
