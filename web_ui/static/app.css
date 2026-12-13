@@ -624,6 +624,8 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   #counts { margin-left:0; font-size:13px; }
   .tools:has(#near:not([hidden])) #find { width:105px; }
   .editing .tools #near { padding-inline:6px; }
+  .editing .tools:has(#near:not([hidden])) #counts { font-size:12px; }
+  .editing .tools:has(#near:not([hidden])) #find { width:94px; }
   #startHere #bottleneck { margin-left:0; }
   #intro { display:none; }
   .files { flex-basis:100%; gap:5px; }
