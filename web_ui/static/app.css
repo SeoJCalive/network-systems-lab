@@ -48,7 +48,7 @@ button:disabled,select:disabled,input:disabled { color:#757781; border-color:var
 button:enabled:hover,select:enabled:hover,input:enabled:hover:not(:invalid,[type=range]) { border-color:var(--ink); }
 button:enabled:hover:not(.pick) { filter:brightness(.975); }
 summary:hover { text-decoration:underline; text-underline-offset:4px; }
-button[aria-pressed=true]:not(#workbench,.pick),button[aria-expanded=true] { background:var(--ink); border-color:var(--ink); color:white; box-shadow:inset 0 2px 3px #1116,0 1px white; }
+button[aria-pressed=true]:not(#workbench,.pick,#shares button) { background:var(--ink); border-color:var(--ink); color:white; box-shadow:inset 0 2px 3px #1116,0 1px white; }
 :is(#run,#send,#return,#compare,#startTrials,#nextHop,#inject):enabled {
   --key:var(--accent); --lip:#916217;
   border-color:#a47619; color:var(--onaccent); font-weight:700;
@@ -109,7 +109,8 @@ nav.row { gap:15px; }
 #status .gauge { margin-right:8px; }
 #status[data-state=replay]::before { background:var(--signal); border-radius:2px; }
 #shares .gauge { width:32px; margin-right:8px; }
-#shares [aria-pressed=true] { --meter:var(--accent); }
+#shares button { background:none; border:0; box-shadow:none; border-radius:0; font-weight:500; padding-inline:8px; }
+#shares button:hover,#shares [aria-pressed=true] { color:var(--signal); box-shadow:inset 0 -2px currentColor; }
 .arrival { white-space:nowrap; }
 #notice,#validation,#reviewError { padding:9px var(--pad); border-bottom:var(--rule); font-weight:bold; color:var(--amber); box-shadow:inset 3px 0; }
 #notice::before,#validation::before,#reviewError::before { content:'!'; display:inline-block; width:19px; text-align:center; line-height:19px; border-radius:50%; background:var(--accent); color:var(--ink); margin-right:9px; }
@@ -138,7 +139,8 @@ body:has(main[hidden]) nav { margin-right:auto; }
 #examples button:hover,#examples button:focus-visible { background:var(--base); border-color:var(--edge); }
 #example:has(+ :popover-open) { box-shadow:var(--well); background:var(--wash); }
 #counts,#nextStep,#totals,#retriesNote { color:var(--muted); }
-.files>button:not(:hover,:focus-visible),#back:not(:hover) { background:none; box-shadow:none; border-color:transparent; }
+.files>button,#back,#closeSettings,button[aria-expanded=true] { background:var(--panel); box-shadow:none; border-color:var(--edge); }
+button[aria-expanded=true] { background:var(--wash); box-shadow:var(--well); border-color:var(--keyline); }
 @media(min-width:901px) {
   :is(#connect,#undo,#layout,#mapFit,#records,#logs,#configure,#faultPanel,#draft,#results,#open,#save,#new,#example,#return,#copy)::before {
     content:''; display:inline-block; width:16px; height:16px; vertical-align:-3px; margin-right:6px;
@@ -164,7 +166,6 @@ body:has(main[hidden]) nav { margin-right:auto; }
 .editing .tools { background:var(--rail); }
 .tools :is(button,select) { height:36px; }
 .tools button { padding-inline:12px; }
-#undo:not(:hover),#layout:not(:hover) { background:none; box-shadow:none; border-color:transparent; }
 .observing .tools button { --lip:#b4aa94; }
 #counts { margin-left:auto; font-size:14px; }
 #find { width:155px; }
@@ -293,9 +294,7 @@ fieldset { border:0; border-top:var(--rule); padding:12px 0 0; margin:0; min-wid
 #apply select { padding-inline:9px 27px; min-width:0; }
 #apply .fault-controls { gap:9px; }
 #ackField { justify-content:start; }
-#inject:enabled { --key:#ffb469; --lip:#92521a; border-color:#a86122; }
 #faultPanel::before { color:var(--amber); }
-#faultPanel[aria-expanded=true]::before { color:var(--accent); }
 #group label { padding:3px; }
 #inject { margin-left:auto; }
 #schedule { justify-content:space-between; }
@@ -602,7 +601,8 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   .editing .tools #near { padding-inline:6px; }
   #startHere #bottleneck { margin-left:0; }
   #intro { display:none; }
-  .files { flex-basis:100%; justify-content:space-between; }
+  .files { flex-basis:100%; gap:5px; }
+  .files>button { flex:auto; padding-inline:5px; }
   #logPanel #plot { margin-left:78px; }
   .observing .sender { justify-content:space-between; width:100%; }
   #shares { gap:6px; font-size:12px; }
