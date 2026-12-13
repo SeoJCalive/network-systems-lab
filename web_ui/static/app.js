@@ -15,8 +15,23 @@ for (const [code, { name }] of Object.entries(languages)) {
   option.lang = code;
   $('language').add(option);
 }
-// Private webviews may have no persistent storage.
-setLanguage(localStorage?.getItem(languageKey));
+const desktop = await api('preferences');
+setLanguage(desktop ? desktop.language : localStorage.getItem(languageKey));
+$('uiScale').value = (desktop ? desktop.scale : localStorage.getItem('nsl.scale')) || 'auto';
+$('preferences').onclick = () => $('options').showModal();
+
+async function savePreferences() {
+  const scale = $('uiScale').value;
+  if (desktop) await api('preferences', { language, scale });
+  else {
+    localStorage.setItem(languageKey, language);
+    localStorage.setItem('nsl.scale', scale);
+  }
+}
+$('uiScale').onchange = async () => {
+  fitWindow();
+  try { await savePreferences(); } catch (e) { notice(e.message); }
+};
 $('language').value = language;
 const graph = $('graph');
 const undo = [];
@@ -182,7 +197,7 @@ function fitHeader() {
 }
 
 function fitWindow() {
-  const scale = Math.min(1, innerWidth / 1280, innerHeight / 720);
+  const scale = Math.min(Number($('uiScale').value) / 100 || 1, innerWidth / 1280, innerHeight / 720);
   document.body.style.zoom = scale;
   document.body.style.height = (innerHeight / scale) + 'px';
   header.classList.remove('compact');
@@ -507,6 +522,7 @@ function choose(action) {
 $('add').onclick = () => choose('add');
 $('connect').onclick = () => choose('connect');
 document.onkeydown = (e) => {
+   if ($('options').open || $('overflow').matches(':popover-open')) return;
    if (e.key !== 'Escape' || $('examples').matches(':popover-open')) return;
    if ($('workbench').getAttribute('aria-pressed') === 'false') records.back();
    else select();
@@ -1092,7 +1108,7 @@ $('language').onchange = async ({ target }) => {
   try {
     const data = await loadCatalog(next);
     setLanguage(next);
-    localStorage?.setItem(languageKey, language);
+    await savePreferences();
     configure(data);
     localizeOptions();
     notice();

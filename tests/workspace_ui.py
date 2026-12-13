@@ -40,9 +40,11 @@ def exercise(page, url, language, output=None):
                                 (width == 400 and name in tall))
 
     def switch(lang):
+        click('#preferences')
         locate('#language').select_option(lang)
         expect(locate('html')).to_have_attribute('lang', lang)
         expect(locate('#language')).to_be_enabled()
+        click('#options button')
 
     page.goto(url)
     expect(locate('#run')).to_be_enabled()
@@ -55,6 +57,22 @@ def exercise(page, url, language, output=None):
     expect(locate('#run')).to_be_enabled()
     expect(locate('#run')).to_have_text(text('Run', '실행'))
     capture('first-screen')
+    click('#preferences')
+    capture('preferences')
+    locate('#uiScale').select_option('125')
+    page.reload()
+    expect(locate('#run')).to_be_enabled()
+    click('#preferences')
+    expect(locate('#uiScale')).to_have_value('125')
+    for width, height in [(1024, 600), (1280, 720), (1920, 1080)]:
+        page.set_viewport_size(dict(width=width, height=height))
+        for scale in ['125', '110', '100', '90', '80', 'auto']:
+            locate('#uiScale').select_option(scale)
+            expected = min(width / 1280, height / 720, 1 if scale == 'auto' else int(scale) / 100)
+            page.wait_for_function('s => Math.abs(Number(document.body.style.zoom) - s) < .001', arg=expected)
+            assert page.evaluate('document.body.getBoundingClientRect().bottom <= innerHeight + 1')
+    click('#options button')
+    page.set_viewport_size(dict(width=1360, height=880))
     click('#records')
     expect(locate('#recordsList')).to_contain_text(text('No run records yet.', '아직 실행 기록이 없습니다.'))
     if output:

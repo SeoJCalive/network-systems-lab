@@ -540,7 +540,10 @@
     "runs_per_method": "Runs per method",
     "runs_2": "runs",
     "start_comparison": "Start comparison",
-    "compare_two_saved_runs": "Compare two saved runs"
+    "compare_two_saved_runs": "Compare two saved runs",
+    "settings": "Settings",
+    "ui_scale": "UI scale",
+    "auto": "Auto"
   },
   "engine": {
     "Select all chunks through the last one.": "Select all chunks through the last one.",

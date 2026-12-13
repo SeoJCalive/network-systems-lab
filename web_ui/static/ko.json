@@ -540,7 +540,10 @@
     "runs_per_method": "방식별 반복",
     "runs_2": "회",
     "start_comparison": "비교 실행",
-    "compare_two_saved_runs": "저장한 기록 두 개 비교"
+    "compare_two_saved_runs": "저장한 기록 두 개 비교",
+    "settings": "설정",
+    "ui_scale": "화면 배율",
+    "auto": "자동"
   },
   "engine": {
     "Select all chunks through the last one.": "마지막 조각까지 선택하세요.",

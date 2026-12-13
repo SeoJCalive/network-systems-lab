@@ -33,8 +33,21 @@
       </div>
       <button id="more" popovertarget="overflow" aria-label="@more" title="@more" hidden>⋯</button>
       <div id="overflow" popover></div>
-      <select id="language" aria-label="@language" disabled></select>
+      <button id="preferences" aria-haspopup="dialog" aria-label="@settings" title="@settings">
+        <svg class="symbol" viewBox="0 0 18 18" aria-hidden="true"><path d="M1 5h4m4 0h8M1 13h9m4 0h3"/><circle cx="7" cy="5" r="2"/><circle cx="12" cy="13" r="2"/></svg>
+      </button>
     </header>
+    <dialog id="options" aria-labelledby="optionsTitle">
+      <form method="dialog">
+        <div class="row spread"><h2 id="optionsTitle">@settings</h2><button aria-label="@close">×</button></div>
+        <label>@language<select id="language" disabled></select></label>
+        <label>@ui_scale<select id="uiScale">
+          <option value="auto">@auto</option>
+          <option value="80">80%</option><option value="90">90%</option><option value="100">100%</option>
+          <option value="110">110%</option><option value="125">125%</option>
+        </select></label>
+      </form>
+    </dialog>
     <div id="notice" role="alert" hidden></div>
     <main hidden>
       <section class="stage" aria-label="@network_editor">

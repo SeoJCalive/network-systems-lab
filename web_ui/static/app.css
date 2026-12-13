@@ -99,7 +99,11 @@ body:has(.observing) #run::before { clip-path:inset(8% round 2px); }
 nav.row { gap:15px; }
 .files button { padding-inline:8px; }
 .navigation { gap:6px; }
-#language { flex:none; min-width:78px; font-size:12px; }
+#preferences .symbol { margin:0; stroke:currentColor; }
+#options { width:380px; padding:20px; border:var(--rule); border-radius:12px; box-shadow:var(--lift); color:var(--ink); background:var(--panel); }
+#options::backdrop { background:#26294342; }
+#options label { justify-content:space-between; margin-top:16px; }
+#options select { min-width:42%; }
 #networkName { font-size:17px; }
 .launch { margin-left:auto; }
 #run,#return { min-width:96px; }

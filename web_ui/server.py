@@ -15,7 +15,7 @@ from nw_sim.compare import compare, conditions
 from nw_sim.history import DEFAULT_DB, History, unpack
 from nw_sim.lab import LOCAL, Lab
 from nw_sim.platforms import on_interrupt
-from nw_sim.language import cli_parser, evidence, language, localize
+from nw_sim.language import LANGUAGES, cli_parser, evidence, language, localize
 from nw_sim.scenario import PRESETS, MODES, examples, load, require, validate
 from nw_sim.faults import FAULTS
 from nw_sim.routing import ROUTERS
@@ -37,6 +37,7 @@ def render_view(database, query, live, result):
 
 class API:
     renderer = None
+    desktop = False
 
     def __init__(self, path=DEFAULT_DB):
         self.lab = Lab(path)
@@ -49,6 +50,18 @@ class API:
         lab = self.lab
         history = lab.history
         busy = bool(lab.task and not lab.task.done())
+        if path == '/api/preferences':
+            if not self.desktop:
+                return None  # Browser profiles keep independent settings in localStorage.
+            db = history.db
+            db.execute('CREATE TABLE IF NOT EXISTS preferences (id INTEGER PRIMARY KEY, language TEXT, scale TEXT)')
+            if body is not None:
+                code, scale = body.get('language'), body.get('scale')
+                require(isinstance(code, str) and code in LANGUAGES and
+                        scale in ('auto', '80', '90', '100', '110', '125'), 'Expected fields: language, scale')
+                db.execute('INSERT OR REPLACE INTO preferences VALUES (1,?,?)', (code, scale))
+            row = db.execute('SELECT language,scale FROM preferences WHERE id=1').fetchone()
+            return dict(language=row[0], scale=row[1]) if row else {}
         if body is not None:
             require(isinstance(body, dict), 'Expected object')
             if path == '/api/network':
@@ -259,6 +272,7 @@ async def serve(port, path=DEFAULT_DB, *, ready=None):
     with (ThreadingHTTPServer((LOCAL, port), Handler) as server,
           ProcessPoolExecutor(1, mp_context=multiprocessing.get_context('spawn')) as renderer):
         server.api = API(path)
+        server.api.desktop = ready is not None
         server.api.renderer = renderer
         server.api.lab.history.db.execute('PRAGMA wal_autocheckpoint=0')
         done = threading.Event()
