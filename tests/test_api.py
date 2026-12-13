@@ -1,4 +1,6 @@
 import asyncio
+from pathlib import Path
+import tempfile
 from tests import exited
 import unittest
 
@@ -8,6 +10,24 @@ from nw_sim.reliability import MAX_RETRIES
 
 
 class ControlTests(unittest.IsolatedAsyncioTestCase):
+    async def test_desktop_preferences_survive_new_server_but_do_not_override_browser(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'records.sqlite3'
+            saved = dict(language='ko', scale='125')
+            for first in (True, False):
+                api = API(path)
+                try:
+                    self.assertIsNone(await api.request('/api/preferences', {}, None))
+                    api.desktop = True
+                    if first:
+                        await api.request('/api/preferences', {}, saved)
+                        with self.assertRaises(ValueError):
+                            await api.request('/api/preferences', {}, dict(language='ko', scale='150'))
+                    self.assertEqual(await api.request('/api/preferences', {}, None), saved)
+                finally:
+                    await api.lab.close()
+                    api.lab.history.db.close()
+
     async def test_catalog_localizes_labels_without_changing_codes_or_limits(self):
         api = API(':memory:')
         self.addAsyncCleanup(api.lab.close)

@@ -1112,7 +1112,6 @@ $('language').onchange = async ({ target }) => {
   try {
     const data = await loadCatalog(next);
     setLanguage(next);
-    await savePreferences();
     configure(data);
     localizeOptions();
     fitHeader();
@@ -1123,6 +1122,7 @@ $('language').onchange = async ({ target }) => {
       trialPlan();
     }
     await records.localize();
+    await savePreferences();
   } catch (e) {
     target.value = language;
     notice(e.message);
