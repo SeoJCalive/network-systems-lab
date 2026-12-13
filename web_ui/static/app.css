@@ -104,6 +104,7 @@ nav.row { gap:15px; }
 #options::backdrop { background:#26294342; }
 #options label { justify-content:space-between; margin-top:16px; }
 #options select { min-width:42%; }
+#appVersion { display:block; margin-top:16px; }
 #networkName { font-size:17px; }
 .launch { margin-left:auto; }
 #run,#return { min-width:96px; }

@@ -11,6 +11,7 @@ from pathlib import Path
 from contextlib import closing
 from urllib.parse import parse_qs, urlsplit
 
+from nw_sim import __version__
 from nw_sim.compare import compare, conditions
 from nw_sim.history import DEFAULT_DB, History, unpack
 from nw_sim.lab import LOCAL, Lab
@@ -125,6 +126,7 @@ class API:
                              examples={k: dict(name=d['name'], description=d['description'], guide=d['guide'])
                                        for k, d in self.catalog.items()}))
             data['evidence'] = evidence(lang)
+            data['version'] = __version__
             return data
         if path == '/api/presets':
             return self.presets

@@ -1137,6 +1137,7 @@ async function poll(initial = false) {
   try {
     if (!catalog.modes) {
       configure(await loadCatalog(language));
+      $('appVersion').textContent = `Network Systems Lab v${catalog.version}`;
       $('mode').replaceChildren(...Object.entries(modes).map(([k, name]) => new Option(name, k)));
       for (const id of ['reliability','flowReliability']) {
         $(id).replaceChildren(...Object.entries(catalog.reliability).map(([k, name]) => new Option(name, k)));
