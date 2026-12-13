@@ -168,6 +168,8 @@ const header = document.querySelector('header');
 const secondary = ['save', 'open', 'new', 'results', 'records', 'copy', 'draft', 'example'].map($);
 function fitHeader() {
   const menu = $('overflow');
+  if (menu.matches(':popover-open')) return;
+  header.classList.remove('compact');
   const visible = secondary.filter(b => !b.hidden && getComputedStyle(b.parentElement).display !== 'none');
   for (const b of secondary) b.classList.remove('icon', 'folded');
   $('more').hidden = true;
@@ -186,9 +188,9 @@ function fitHeader() {
     folded.push(b);
   }
   if (crowded()) header.classList.add('compact');
-  if (!folded.length && menu.matches(':popover-open')) menu.hidePopover();
   menu.replaceChildren(...folded.map(b => {
     const item = document.createElement('button');
+    item.dataset.command = b.id;
     item.textContent = b.textContent;
     item.disabled = b.disabled;
     item.onclick = () => { menu.hidePopover(); b.click(); };
@@ -200,12 +202,15 @@ function fitWindow() {
   const scale = Math.min(Number($('uiScale').value) / 100 || 1, innerWidth / 1280, innerHeight / 720);
   document.body.style.zoom = scale;
   document.body.style.height = (innerHeight / scale) + 'px';
-  header.classList.remove('compact');
+  if ($('overflow').matches(':popover-open')) $('overflow').hidePopover();
   fitHeader();
   placeExamples();
 }
+$('overflow').ontoggle = () => { if (!$('overflow').matches(':popover-open')) fitHeader(); };
 window.addEventListener('resize', fitWindow);
 fitWindow();
+const watchHeader = new ResizeObserver(fitHeader);
+for (const node of header.querySelectorAll('nav, .launch, .navigation, .files, #status, #run')) watchHeader.observe(node);
 
 const tabs = [...$('tabs').children];
 let activeTab, tabMode;
@@ -890,7 +895,6 @@ function render() {
   update('packet', !past && badAmount ? ($('batch').hidden ? tr('interval_100_10_000_ms') : tr('batch_2_20_packets')) : latest
     ? `${tr('s_2', seconds(latest.t), latest.kind === 'deliver' ? `<span class="arrival">${tr('arrived_ms', latest.ms)}</span>` : latest.kind === 'send' ? tr('transmission') : tr('retry_limit_reached'))}<button data-packet="${latest.id}" data-flow="${latest.flow || ''}">${tr('trace', latest.flow || '', latest.id)}</button>`
     : running ? tr('no_packets_sent_yet') : '');
-  fitHeader();
   if (batchId) for (const button of main.querySelectorAll('[data-packet]')) button.disabled = true;
 }
 
@@ -1111,6 +1115,7 @@ $('language').onchange = async ({ target }) => {
     await savePreferences();
     configure(data);
     localizeOptions();
+    fitHeader();
     notice();
     render();
     if (!$('trials').hidden) {

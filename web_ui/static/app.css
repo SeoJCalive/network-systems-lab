@@ -168,7 +168,7 @@ button[aria-expanded=true] { background:var(--wash); box-shadow:var(--well); bor
 .tools button { padding-inline:12px; }
 .observing .tools button { --lip:#b4aa94; }
 #counts { margin-left:auto; font-size:14px; }
-#find { width:155px; }
+#find { field-sizing:content; min-width:155px; }
 main:not(.editing) .tools :is(#add,#connect,#layout,#undo,#counts) { display:none; }
 .surface { display:flex; position:relative; border-bottom:var(--rule); }
 .canvas { position:relative; flex:1; min-width:0; }
@@ -550,7 +550,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
 .record details summary { padding:6px; }
 #comparison .actions { justify-content:start; gap:18px; }
 #anchor { font-size:16px; font-weight:bold; }
-.conditions { padding-block:10px; font-size:14px; border-bottom:1px dashed var(--keyline); }
+.conditions { padding-block:6px; font-size:14px; border-bottom:1px dashed var(--keyline); }
 .conditions::before,.delta strong::before { content:''; display:inline-block; width:18px; height:18px; margin-right:8px; vertical-align:-4px; background:url(tools.svg) 0 -108px / 18px auto; }
 .delta strong::before { background-position:0 -90px; }
 .conditions span { background:linear-gradient(transparent 72%,#ffe3a1 72%); color:var(--ink); }
@@ -559,7 +559,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
 #comparison .actions label { font-size:14px; }
 #comparison .maps h2 { font-size:18px; }
 #comparison .actions select { max-width:390px; }
-.together { padding:16px 0; gap:32px; font-size:17px; }
+.together { padding:8px 0; gap:32px; font-size:17px; }
 .together label { flex:1; min-width:180px; font-size:13px; }
 .together input { flex:1; min-width:60px; }
 .maps { margin:0 calc(-1 * var(--pad)); display:grid; grid-template-columns:repeat(var(--columns),minmax(0,1fr)); border-block:var(--rule); }
@@ -579,7 +579,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
 .mini .graph { inset:0 3%; cursor:default; }
 .mini .node .pick { width:34px; height:34px; min-height:0; }
 .mini .terminal .pick { height:26px; }
-.mini .node small { font-size:14px; }
+.mini .node small { font-size:14px; --label-gap:5px; }
 .mini .fault { display:none; }
 .paths { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; border-bottom:1px dashed var(--edge); margin-bottom:8px; padding:11px 0; min-height:58px; }
 .paths b { font-size:16px; }
@@ -587,7 +587,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
 .paths span::before { content:''; display:inline-block; width:8px; height:8px; border-radius:2px; margin:0 8px 1px 2px; background:var(--wash); box-shadow:0 0 0 1px var(--keyline); transform:rotate(45deg); }
 .paths.changed span::before { background:var(--signal); box-shadow:0 0 0 2px #e8ecff; }
 #matched[aria-busy=true] .maps { visibility:hidden; }
-.delta { padding:18px 0; font-size:18px; }
+.delta { padding:8px 0; font-size:18px; }
 .allMetrics>summary { font-weight:bold; padding:11px 0; border-top:var(--rule); }
 .trial [data-packet] { pointer-events:none; text-decoration:none; border:0; }
 #history { padding:0; }
@@ -667,7 +667,9 @@ main, .stage, .surface, #review, #content, #matched, .maps, .mini { flex:1; min-
 header, header .row, .tools, .rail, #tabs { flex-wrap:nowrap; white-space:nowrap; }
 header { flex:none; height:64px; }
 header > *, header button, .tools > * { flex:none; }
-header.compact #context { display:none; }
+header nav.row { display:grid; grid-template-columns:auto auto; gap:0 14px; line-height:1.35; }
+header #workbench { grid-row:span 2; }
+header.compact #context { white-space:normal; max-width:22em; }
 header .folded { display:none; }
 header .icon { font-size:0; padding-inline:10px; }
 header .icon::before { margin:0; vertical-align:middle; }
@@ -684,7 +686,14 @@ header .icon::before { margin:0; vertical-align:middle; }
 #startHere,.traffic,#flowState { padding-block:9px; }
 #nextStep { flex:1; }
 #plans { max-height:none; margin-top:6px; }
+#history:has(#logPanel:not([hidden])) { height:310px; }
 #history #logPanel { overflow:visible; }
+#history .zoom { margin:4px 0; gap:6px; }
+#history #plot { margin:6px 44px 30px 100px; }
+#history #latency { height:60px; margin-top:10px; }
+#history .timeline .row { gap:5px; }
+#history .timeline .legend { margin-left:auto; }
+#history .timeline .zoom button { padding-inline:5px; }
 #logPanel > * { overflow:auto; }
 .events { display:flex; flex-direction:column; }
 #eventList { flex:1; }

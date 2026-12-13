@@ -60,6 +60,7 @@ export function topology(root, s, clear) {
     };
     [cx,width] = bounds(xs, 960, 260);
     [cy,height] = bounds(ys, 375, 220);
+    if (root.closest('.mini')) height *= 1.35;
     scale = 1;
     position();
   }
