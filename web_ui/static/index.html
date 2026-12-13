@@ -67,12 +67,12 @@
           </div>
           <label>전송 <select id="pattern"><option value="manual">수동</option><option value="single">한 건</option><option value="batch">묶음</option><option value="repeat">반복</option></select></label>
           <label id="startField">시작 <span><input id="flowStart" type="number" min="0" step="0.001" required> 초</span></label>
-          <label id="stopField">중단 <span><input id="flowEnd" type="number" min="0.001" step="0.001" placeholder="수동 중지"> 초</span></label>
+          <label id="stopField">중단 <span><input id="flowEnd" type="number" min="0.001" step="0.001" placeholder="수동 중지"><span>초</span></span></label>
           <label id="periodField">간격 <span><input id="period" type="number" min="100" max="10000" required> ms</span></label>
           <label id="countField">묶음 <span><input id="flowCount" type="number" min="1" max="20" required> 건</span></label>
           <label>경로 선택 <select id="mode"></select></label>
           <label>재전송 방식 <select id="reliability"></select></label>
-          <label>종료 <span><input id="end" type="number" min="1" max="3600" step="0.001" placeholder="수동 중지"> 초</span></label>
+          <label>종료 <span><input id="end" type="number" min="1" max="3600" step="0.001" placeholder="수동 중지"><span>초</span></span></label>
           <div id="auto"></div>
           <details>
             <summary>수신 확인(ACK)과 재전송</summary>
@@ -94,7 +94,7 @@
             <label id="nameField">이름 <input id="name" maxlength="10" autocomplete="off" /></label>
             <label id="pinField">위치 고정<input type="checkbox" id="pin"></label>
             <label id="delayField">지연 <span><input id="delay" type="number" min="1" max="1000" required /> ms</span></label>
-            <label id="capacityField">용량 <span><input id="capacity" type="number" min="1" max="1000" placeholder="무제한"> 프레임/초</span></label>
+            <label id="capacityField">용량 <span><input id="capacity" type="number" min="1" max="1000" placeholder="무제한"><span>프레임/초</span></span></label>
             <label id="slotsField">대기열 크기 <span><input id="slots" type="number" min="1" max="64" required> 칸</span></label>
             <label id="plane">용량 · 장애<select id="control"><option value="data">데이터·ACK만</option><option value="all">이웃 제어 메시지도 포함</option></select></label>
             <button id="remove"></button>

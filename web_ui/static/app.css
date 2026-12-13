@@ -64,6 +64,7 @@ button:enabled:active:not(.pick) { translate:0 1px; box-shadow:var(--well); }
 @media (forced-colors:active) { select { appearance:auto; } }
 input:not([type=range],[type=checkbox]) { box-shadow:var(--well); }
 input[type=number] { width:114px; padding-inline:8px; text-align:right; }
+input[type=number]:placeholder-shown + span { visibility:hidden; }
 input[type=number]::-webkit-inner-spin-button { margin-left:7px; }
 input[type=number]:focus-visible { outline:2px solid var(--signal); outline-offset:1px; }
 label>span:has(>input[type=number]) { display:inline-flex; align-items:center; gap:10px; }
@@ -665,6 +666,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
 #review:has(#comparison:not([hidden])) #reviewTitle::before { background-position:0 -198px; }
 .record>div:first-of-type { font-weight:650; }
 .record small { font-weight:400; }
+.record b>span { white-space:nowrap; }
 .heading,.maps section { background:var(--panel); }
 .conditions,.note,.paths span,.retention { color:var(--muted); }
 .delta strong { font-weight:650; }

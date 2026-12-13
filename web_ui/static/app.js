@@ -609,8 +609,9 @@ function inspect(view, faults) {
   const relevant = faults.filter((f) => group ? f.type === 'partition' : affects(f, selected));
   const isNode = node(selected);
   const n = view?.nodes.get(selected);
+  const state = n && (past && n.status === 'running' ? archive ? '기록 재생' : '다시 보기' : states[n.status]);
   $('identity').textContent = !view ? isNode ? '노드' : group ? '한쪽에 둘 노드를 선택하세요.' : '링크'
-    : n ? `${states[n.status]}${n.pid ? ` · PID ${n.pid} · TCP :${n.port}` : ''}`
+    : n ? `${state}${n.pid ? ` · PID ${n.pid} · TCP :${n.port}` : ''}`
     : group ? '한쪽에 둘 노드를 선택하세요.' : view.connections.has(selected) ? 'TCP 연결됨' : 'TCP 미연결';
   $('expand').hidden = group || !view;
   $('expand').textContent = expanded ? '상세 접기' : isNode ? '프로세스 상세 ›' : '링크 상세 ›';
@@ -618,7 +619,7 @@ function inspect(view, faults) {
   $('observation').hidden = !view || !expanded;
   if (view && !group) {
     update('brief', n ? nodeBrief(view, selected, current()) : linkBrief(view, link(selected)));
-    if (expanded) update('observation', n ? nodeDetails(view, selected) : linkDetails(view, selected, link(selected), relevant));
+    if (expanded) update('observation', n ? nodeDetails(view, selected, state) : linkDetails(view, selected, link(selected), relevant));
   } else update('brief','');
   update('active', relevant.map(f => `<b>${faultText(f)} · ${f.start == null ? '적용 중' : '적용됨'}</b>`).join('<br>'));
   const schedule = $('when').value === 'plan';

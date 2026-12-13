@@ -57,9 +57,9 @@ export function linkBrief(view, link) {
   }).join('');
 }
 // Node identifiers are restricted by scenario.validate; other values here are worker numbers.
-export function nodeDetails(frame, id) {
+export function nodeDetails(frame, id, state) {
   const n = frame.nodes.get(id);
-  const info = `${states[n.status]}${n.pid ? ` · PID ${n.pid} · 127.0.0.1:${n.port}` : ''}`;
+  const info = `${state}${n.pid ? ` · PID ${n.pid} · 127.0.0.1:${n.port}` : ''}`;
   if (!n.pid) return info;
   if (frame.summary.legacy && !n.table) return `${info}<p>포트 쌍·경로 근거·대기열 기록 없음</p>`;
   const peers = [];

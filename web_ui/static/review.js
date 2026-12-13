@@ -53,7 +53,7 @@ const size = (bytes) => bytes == null ? '기록 없음' : bytes < 1048576 ? `${M
 
 function record(r) {
   return `<div class="record"><label><input type="checkbox" aria-label="${when(r)} 비교 선택" value="${r.key}"><b></b></label>
-    <div><b>${r.flowCount > 1 ? '흐름 '+r.flowCount : r.source+' → '+r.sink} · ${symbol(r.mode)}${modes[r.mode]} · ${symbol(r.reliability)}${catalog.reliability[r.reliability]}</b><small>${when(r)}</small>${r.recordingError != null ? `기록 중단 ${seconds(r.recordingError)}초` : ''}</div>
+    <div><b>${r.flowCount > 1 ? '흐름 '+r.flowCount : r.source+' → '+r.sink} · <span>${symbol(r.mode)}${modes[r.mode]}</span> · <span>${symbol(r.reliability)}${catalog.reliability[r.reliability]}</span></b><small>${when(r)}</small>${r.recordingError != null ? `기록 중단 ${seconds(r.recordingError)}초` : ''}</div>
     <div>노드 ${r.nodes} · 링크 ${r.links}<small>${states[r.status]} · ${seconds(r.elapsed)}초</small></div>
     <div>도착 ${r.deliver ?? '—'} / ${r.send ?? '—'}<small>평균 지연 ${ms(r.latency, '—')}</small></div>
     <div class="row"><button data-open="${r.key}">지도 열기 ›</button><details><summary>더보기</summary>
@@ -129,7 +129,7 @@ function pair(runs, aligned) {
     ])}
     <h3>실행 결과</h3>${table([row('최종 도착 / 전송', (r) => `<b>${r.deliver} / ${r.send}</b>`),
       ...Object.entries(catalog.metrics).filter(([key]) => !['planned','dispatch','skipped','send','deliver','latency','retry','redelivery','drop','overflow','routeChanges','unfinished','recovery'].includes(key))
-        .map(([key, meta]) => row(meta.label, r => r[key] == null ? '기록 없음' : `${r[key]}${meta.unit}`)),
+        .map(([key, meta]) => row(meta.label, r => r[key] == null ? '기록 없음' : `${r[key]} ${meta.unit}`)),
       metric('평균 지연', 'latency', value => ms(value, '측정 불가')), metric('재전송','retry'), row('같은 패킷 다시 전달', r => r.redelivery),
       metric('버림','drop'), metric('대기열 초과','overflow'), metric('경로 변경 횟수','routeChanges'), row('미완료', r => r.legacy ? '기록 없음' : r.unfinished)])}`;
 }
@@ -278,8 +278,8 @@ export function review(api, open, copy, scope) {
         <details id="manage"><summary>기록 관리 · ${size(storage.bytes)}</summary>
         <div class="row"><button id="import">기록 가져오기</button><button id="removeRecords">선택 삭제</button></div>
         <div class="row retention"><label><input type="checkbox" id="retain" ${storage.days || storage.mib ? 'checked' : ''}> 자동 정리</label>
-          <label>보존 기간 <input type="number" id="days" min="1" placeholder="제한 없음" value="${storage.days ?? ''}"> 일</label>
-          <label>기록 용량 <input type="number" id="mib" min="1" placeholder="제한 없음" value="${storage.mib ?? ''}"> MiB</label>
+          <label>보존 기간 <input type="number" id="days" min="1" placeholder="제한 없음" value="${storage.days ?? ''}"><span>일</span></label>
+          <label>기록 용량 <input type="number" id="mib" min="1" placeholder="제한 없음" value="${storage.mib ?? ''}"><span>MiB</span></label>
           <button id="saveRetention">저장</button><small>기간이나 추정 용량을 넘으면 오래된 종료 기록부터 삭제합니다.</small></div></details>
         ${busy ? '<p>실행 중에는 끝난 기록만 삭제할 수 있습니다. 파일 공간은 실행이 끝나면 회수합니다.</p>' : ''}
         <div id="recordsList">${records.map((r, i) => (r.batch && records[i - 1]?.batch !== r.batch
