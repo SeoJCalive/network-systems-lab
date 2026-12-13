@@ -678,14 +678,14 @@ header button.icon::before { margin:0; vertical-align:middle; }
 #overflow button+button { margin-top:6px; }
 .tools { height:58px; flex:none; }
 #notice,#validation,#reviewError { max-height:80px; overflow:auto; flex:none; }
-#history { height:196px; flex:none; display:flex; flex-direction:column; }
+#history { height:210px; flex:none; display:flex; flex-direction:column; }
 .rail { height:64px; flex:none; padding:0 var(--pad); background:var(--rail); border-bottom:var(--rule); }
 #history #seek { flex:1; padding:0 0 0 16px; border:0; flex-wrap:nowrap; }
 #history > :not(.rail) { flex:1; min-height:0; overflow:auto; padding-block:8px; }
 #history #flows { padding:0; background:var(--panel); }
 #startHere,.traffic,#flowState { padding-block:9px; }
 #nextStep { flex:1; }
-#plans { max-height:none; margin-top:6px; }
+#plans { max-height:none; margin-top:4px; }
 #history:has(#logPanel:not([hidden])) { height:310px; }
 #history #logPanel { overflow:visible; }
 #history .zoom { margin:4px 0; gap:6px; }

@@ -142,7 +142,8 @@ export function topology(root, s, clear) {
   for (const n of s.nodes) item(n.id, 'node').point = n;
 
   function position() {
-    const sx = root.clientWidth * scale / width, sy = root.clientHeight * scale / viewHeight();
+    const worldHeight = viewHeight();
+    const sx = root.clientWidth * scale / width, sy = root.clientHeight * scale / worldHeight;
     const labels = [];
     const vertical = new Set();
     const dense = !neighborhood && s.nodes.length >= 10 && scale < 2;
@@ -175,8 +176,9 @@ export function topology(root, s, clear) {
         }
       }
       const px = (x-cx)*sx, py = (y-cy)*sy;
-      box.style.left = `calc(50% + ${px}px)`;
-      box.style.top = `calc(50% + ${py}px)`;
+      // Percent positions follow the dock immediately, before ResizeObserver redraws the wires.
+      box.style.left = (50 + (x-cx)*100*scale/width) + '%';
+      box.style.top = (50 + (y-cy)*100*scale/worldHeight) + '%';
       box.classList.toggle('upper', py < -root.clientHeight*.18);
       box.classList.toggle('east', px > root.clientWidth*.24);
       if (!point) {
