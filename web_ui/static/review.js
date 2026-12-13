@@ -95,6 +95,11 @@ function pair(runs, aligned) {
   for (const r of runs) for (const p of r.series) top = Math.max(top, p.ms);
   const x = (t) => (t - low) * 100 / (high - low);
   function plot(r) {
+    if (!r.series.length) return '도착 기록 없음';
+    if (r.series.length === 1) {
+      const [p] = r.series;
+      return `<button class="sample" data-open="${r.key}" data-trace="${p.id}" title="${p.n}건 · 최대 지연 #${p.id}">${p.low === p.ms ? '' : p.low+'–'}${p.ms} ms</button><small>${seconds(p.t)}초 · #${p.id}</small>`;
+    }
     const points = r.series.map((e) => `${x(e.t)},${100 - e.ms * 100 / top}`);
     const ticks = [low, 0, high].filter((t, i) => i !== 1 || (x(t) > 12 && x(t) < 88));
     return `<div class="chart"><span>${top} ms</span><svg viewBox="0 0 100 100" preserveAspectRatio="none">

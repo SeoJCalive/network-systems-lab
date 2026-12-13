@@ -228,8 +228,10 @@ export function timeline(frame, cursor, elapsed = frame.summary.elapsed, arrival
   if ($('scheduleList').innerHTML !== list) $('scheduleList').innerHTML = list;
   const top = Math.max(100, Math.ceil(arrivals.reduce((max, e) => Math.max(max, e.ms), 0) / 100)*100);
   const points = arrivals.map((e) => `${e.t},${100-e.ms*100/top}`);
+  const single = arrivals.length === 1 ? arrivals[0] : null;
+  const sample = single ? `<strong class="sample" style="left:${pct(single.t)};top:${100-single.ms*100/top}%;--side:${single.t > left+span/2 ? '-100%' : '0%'}">${single.ms} ms</strong>` : '';
   $('latency').innerHTML = `<b>지연 (ms)</b><span>${top}</span><span>${top/2}</span><span>0</span>
     <svg viewBox="${left} 0 ${span} 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${points.join(' ')}"/>
-    <path d="${points.map((p,i) => `M${p}v${(arrivals[i].ms-arrivals[i].low)*100/top}`).join('')}"/></svg>`;
+    <path d="${points.map((p,i) => `M${p}v${(arrivals[i].ms-arrivals[i].low)*100/top}`).join('')}"/></svg>${sample}`;
   $('ticks').innerHTML = [0,.25,.5,.75,1].map((p) => `<span>${+seconds(left+span*p)}초</span>`).join('');
 }
