@@ -60,7 +60,6 @@ export function topology(root, s, clear) {
     };
     [cx,width] = bounds(xs, 960, 260);
     [cy,height] = bounds(ys, 375, 220);
-    if (root.closest('.mini')) height *= 1.35;
     scale = 1;
     position();
   }
@@ -84,10 +83,14 @@ export function topology(root, s, clear) {
     }
     position();
   }
+  // Leave room for labels above and below the pins in shallow comparison and timeline maps.
+  function viewHeight() {
+    return height * Math.max(1, Math.min(1.45, 290 / root.clientHeight));
+  }
   function world(e) {
     const r = root.getBoundingClientRect();
     return {x:Math.round(cx+((e.clientX-r.left)/r.width-.5)*width/scale),
-            y:Math.round(cy+((e.clientY-r.top)/r.height-.5)*height/scale)};
+            y:Math.round(cy+((e.clientY-r.top)/r.height-.5)*viewHeight()/scale)};
   }
   function zoom(factor, selected, event) {
     const next = Math.max(.25, Math.min(64,scale*factor));
@@ -104,7 +107,7 @@ export function topology(root, s, clear) {
   function pan(x,y) {
     const rect = root.getBoundingClientRect();
     cx -= x*width/scale/rect.width;
-    cy -= y*height/scale/rect.height;
+    cy -= y*viewHeight()/scale/rect.height;
     position();
   }
 
@@ -139,7 +142,7 @@ export function topology(root, s, clear) {
   for (const n of s.nodes) item(n.id, 'node').point = n;
 
   function position() {
-    const sx = root.clientWidth * scale / width, sy = root.clientHeight * scale / height;
+    const sx = root.clientWidth * scale / width, sy = root.clientHeight * scale / viewHeight();
     const labels = [];
     const vertical = new Set();
     const dense = !neighborhood && s.nodes.length >= 10 && scale < 2;

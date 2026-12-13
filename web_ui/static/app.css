@@ -126,7 +126,7 @@ body:has(main[hidden]) nav { margin-right:auto; }
 .files, .launch { gap: 8px; }
 #examples { border:1px solid var(--keyline); background:var(--panel); color:var(--ink); border-radius:11px; box-shadow:var(--lift); }
 #examples { position: fixed; inset: auto; margin: 0; padding: 0; width:308px; max-height:690px; }
-#examples button { width:100%; border:0; text-align:left; white-space:normal; }
+#examples button { display:block; width:100%; border:0; text-align:left; white-space:normal; }
 #examples button + button { border-top:var(--rule); }
 
 #examples b { display:block; margin-bottom:4px; font-size:16px; color:var(--ink); }
@@ -672,7 +672,7 @@ header #workbench { grid-row:span 2; }
 header.compact #context { white-space:normal; max-width:22em; }
 header .folded { display:none; }
 header .icon { font-size:0; padding-inline:10px; }
-header .icon::before { margin:0; vertical-align:middle; }
+header button.icon::before { margin:0; vertical-align:middle; }
 #overflow { inset:56px var(--pad) auto auto; margin:0; padding:8px; background:var(--panel); border:var(--rule); border-radius:11px; box-shadow:var(--lift); }
 #overflow button { display:block; width:100%; text-align:left; }
 #overflow button+button { margin-top:6px; }
@@ -693,6 +693,7 @@ header .icon::before { margin:0; vertical-align:middle; }
 #history #latency { height:60px; margin-top:10px; }
 #history .timeline .row { gap:5px; }
 #history .timeline .legend { margin-left:auto; }
+#history .timeline { min-width:0; }
 #history .timeline .zoom button { padding-inline:5px; }
 #logPanel > * { overflow:auto; }
 .events { display:flex; flex-direction:column; }
@@ -704,6 +705,7 @@ header .icon::before { margin:0; vertical-align:middle; }
 #steps button { padding-block:3px; gap:0; }
 #steps b { margin-top:0; }
 main.tracing #history { height:218px; }
+main:has(#logPanel:not([hidden])) .graph { --label-gap:6px; }
 #content,#trials { overflow:auto; }
 #listing .actions { position:sticky; top:0; background:var(--base); z-index:1; }
 #comparison { height:100%; }
