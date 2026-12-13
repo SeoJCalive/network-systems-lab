@@ -1,6 +1,7 @@
 """Run with python3 tests/guard.py python3 tests/workspace_ui.py (Playwright Chromium)."""
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -8,33 +9,61 @@ import tempfile
 from playwright.sync_api import sync_playwright, expect
 
 
-def exercise(page, url, output=None):
+def exercise(page, url, language, output=None):
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.set_default_timeout(5000)
     locate = page.locator
     click = page.click
+    text = lambda en, ko: ko if language == 'ko' else en
+    tall = {'editing', 'fault-sheet', 'examples', 'settings', 'timeline', 'inspector', 'manage', 'compare',
+            'metrics', 'three-mode', 'three-metrics', 'near', 'flow', 'load', 'cut', 'congestion', 'down'}
 
     def capture(name):
         assert not errors, errors
         for width, height in [(400, 844), (1360, 880)]:
             page.set_viewport_size(dict(width=width, height=height))
             page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
-            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), name
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (name, width)
+            if language == 'en':
+                body = locate('body').inner_text().replace('한국어', '')
+                assert not re.search('[가-힣]', body), (name, width, re.findall(r'\S*[가-힣]\S*', body))
+                clipped = page.evaluate('''() => Array.from(document.querySelectorAll('button:not(.pick)'), b =>
+                    !b.closest('details:not([open])') && b.clientWidth && b.scrollWidth > b.clientWidth + 2 ? b.textContent : null).filter(Boolean)''')
+                assert not clipped, (name, width, clipped)
             if output:
                 folder = output / str(width)
-                folder.mkdir(exist_ok=True)
+                folder.mkdir(parents=True, exist_ok=True)
                 page.mouse.move(0, 0)
-                page.screenshot(path=folder / f'{name}.png', full_page=width == 400 and name in ('three-mode', 'editing', 'records'))
+                page.evaluate('window.scrollTo(0, 0)')
+                page.screenshot(path=folder / f'{name}.png', full_page=name in {'timeline', 'metrics', 'three-metrics'} or
+                                (width == 400 and name in tall))
+
+    def switch(lang):
+        locate('#language').select_option(lang)
+        expect(locate('html')).to_have_attribute('lang', lang)
+        expect(locate('#language')).to_be_enabled()
 
     page.goto(url)
     expect(locate('#run')).to_be_enabled()
+    expect(locate('html')).to_have_attribute('lang', 'en')
+    expect(locate('#run')).to_have_text('Run')
+    if language == 'ko':
+        switch('ko')
+        page.reload()
+    expect(locate('html')).to_have_attribute('lang', language)
+    expect(locate('#run')).to_be_enabled()
+    expect(locate('#run')).to_have_text(text('Run', '실행'))
     capture('first-screen')
     click('#records')
-    expect(locate('#recordsList')).to_contain_text('아직 실행 기록이 없습니다.')
+    expect(locate('#recordsList')).to_contain_text(text('No run records yet.', '아직 실행 기록이 없습니다.'))
+    if output:
+        capture('empty')
     click('#closeReview')
     click('#new')
     expect(locate('#run')).to_be_disabled()
+    if output:
+        capture('blank')
     click('#graph', position=dict(x=240, y=170))
     click('#add')
     click('#graph', position=dict(x=690, y=300))
@@ -45,13 +74,16 @@ def exercise(page, url, output=None):
     locate('#capacity').press('Tab')
     capture('editing')
     locate('#delay').fill('0')
-    expect(locate('#validation')).to_contain_text('지연')
+    expect(locate('#validation')).to_contain_text(text('Delay', '지연'))
     locate('#delay').fill('30')
     locate('#delay').press('Tab')
     click('#faultPanel')
     for kind in ['cut', 'loss', 'congestion', 'jitter', 'duplicate', 'reorder', 'oneway', 'latency']:
         locate('#type').select_option(kind)
         expect(locate('#inject')).to_be_enabled()
+    if output:
+        locate('#type').select_option('latency')
+        capture('fault-sheet')
     click('#configure')
     click('#addFlow')
     expect(locate('#pair')).to_contain_text('F2')
@@ -60,11 +92,16 @@ def exercise(page, url, output=None):
     click('[data-id=N1]')
     expect(locate('#group input').first).to_be_checked()
     click('#inject')
-    expect(locate('#plans')).to_contain_text('망 분할')
+    expect(locate('#plans')).to_contain_text(text('Partition', '망 분할'))
     click('#example')
+    expect(locate('[data-example=dual]')).to_contain_text(text('Dual paths', '원본 이중 경로'))
     capture('examples')
     click('[data-example=dual]')
     capture('example-start')
+    if output:
+        click('#configure')
+        capture('settings')
+        click('#closeSettings')
     # Replace the preset schedule with a fault injected directly on the map.
     while locate('[data-remove]').count():
         locate('[data-remove]').first.click()
@@ -79,11 +116,15 @@ def exercise(page, url, output=None):
     expect(locate('.stopped [data-id=R1]')).to_be_visible()
     click('[data-id=Agent]')
     expect(locate('#brief')).to_contain_text('R1B')
+    if output:
+        capture('detour')
     click('#send')
-    expect(locate('#packet')).to_contain_text('도착')
+    expect(locate('#packet')).to_contain_text(text('Arrived', '도착'))
     capture('run')
     click('#packet button')
     expect(locate('#steps button')).to_have_count(5)
+    if output:
+        capture('hop0')
     click('#nextHop')
     expect(locate('#steps [aria-current=true] b')).to_have_text('Agent')
     capture('hop1')
@@ -93,43 +134,79 @@ def exercise(page, url, output=None):
     expect(locate('#send')).not_to_be_visible()
     expect(locate('#inject')).not_to_be_visible()
     capture('trace')
+    if output:
+        click('#nextHop')
+        expect(locate('#steps [aria-current=true] b')).to_have_text('R2B')
+        capture('hop3')
+        click('#nextHop')
+        expect(locate('#steps [aria-current=true] b')).to_have_text('Monitor')
+        capture('hop4')
     click('#untrace')
     expect(locate('#send')).to_be_enabled()
     click('.fault button:visible')
     expect(locate('.stopped')).to_have_count(0)
+    if output:
+        click('#logs')
+        expect(locate('#eventList .event').first).to_be_visible()
+        capture('timeline')
+        click('#logs')
+        click('[data-id=Agent]')
+        click('#expand')
+        expect(locate('#observation')).to_contain_text('127.0.0.1:')
+        capture('inspector')
     click('#draft')
-    expect(locate('#run')).to_have_text('중지 후 새로 실행')
+    expect(locate('#run')).to_have_text(text('Stop and restart', '중지 후 새로 실행'))
     click('#draft')
     expect(locate('#send')).to_be_enabled()
     click('#run')
-    expect(locate('#run')).to_have_text('실행')
+    expect(locate('#run')).to_have_text(text('Run', '실행'))
     expect(locate('#run')).to_be_enabled()
     click('#copy')
-    expect(locate('#plans')).to_contain_text('일시 정지')
+    expect(locate('#plans')).to_contain_text(text('Pause', '일시 정지'))
     click('#configure')
     locate('#mode').select_option('dv')
     click('#run')
     expect(locate('#send')).to_be_enabled()
-    expect(locate('#packet')).to_contain_text('도착', timeout=9000)
+    expect(locate('#packet')).to_contain_text(text('Arrived', '도착'), timeout=9000)
     expect(locate('.stopped')).to_have_count(0)
     click('#run')
-    expect(locate('#run')).to_have_text('실행')
+    expect(locate('#run')).to_have_text(text('Run', '실행'))
     expect(locate('#run')).to_be_enabled()
     click('#records')
     boxes = locate('.record input')
     boxes.nth(1).check()
     boxes.first.check()
     capture('records')
+    if output:
+        click('#manage summary')
+        capture('manage')
+        click('#manage summary')
     click('#compare')
     expect(locate('#matched')).to_have_attribute('aria-busy', 'false')
+    compare_at = locate('#aligned').input_value()
+    other = text('ko', 'en')
+    switch(other)
+    expect(locate('#reviewTitle')).to_have_text(text('실행 비교', 'Compare runs'))
+    expect(locate('#aligned')).to_have_value(compare_at)
+    switch(language)
+    expect(locate('#matched')).to_have_attribute('aria-busy', 'false')
     capture('compare')
+    if output:
+        click('.allMetrics summary')
+        capture('metrics')
+        click('.allMetrics summary')
     click('#change')
     expect(locate('#matched')).to_have_attribute('aria-busy', 'false')
     times = locate('.maps [data-at]').evaluate_all('buttons => buttons.map(b => Number(b.dataset.at))')
     assert len(times) == 2
     locate('.maps [data-open]').first.click()
-    expect(locate('#status')).to_contain_text('읽기 전용')
+    expect(locate('#status')).to_contain_text(text('Read-only', '읽기 전용'))
     assert int(locate('#moment').input_value()) == times[0]
+    switch(other)
+    expect(locate('#status')).to_contain_text(text('읽기 전용', 'Read-only'))
+    assert int(locate('#moment').input_value()) == times[0]
+    switch(language)
+    expect(locate('#status')).to_contain_text(text('Read-only', '읽기 전용'))
     click('[data-id=Agent]')
     expect(locate('#faultPanel')).not_to_be_visible()
     capture('replay')
@@ -138,21 +215,28 @@ def exercise(page, url, output=None):
     if not locate('#modes').is_visible():
         click('#configure')
     click('#modes')
+    if output:
+        capture('trials')
     click('#startTrials')
     expect(locate('#comparison:visible .maps .graph')).to_have_count(3, timeout=35000)
     expect(locate('#matched')).to_have_attribute('aria-busy', 'false')
     capture('three-mode')
+    if output:
+        click('.allMetrics summary')
+        capture('three-metrics')
     click('#closeReview')
     net = json.loads(Path('scenarios/triangle.json').read_text())
     net.update(nodes=[dict(id=f'N{i}', x=80+i%6*157, y=40+i//6*72) for i in range(30)],
                links=[dict(a=f'N{i}', b=f'N{i+j}', ms=10) for i in range(30)
                       for j in [1, 6] if i+j < 30 and (j == 6 or i%6 < 5)], source='N0', sink='N29')
     locate('#networkFile').set_input_files(dict(name='grid.json', mimeType='application/json', buffer=json.dumps(net).encode()))
-    expect(locate('#counts')).to_contain_text('노드 30')
+    expect(locate('#counts')).to_contain_text(text('Nodes 30', '노드 30'))
     capture('30-node')
     click('[data-id=N15]')
     click('#near')
     expect(locate('#graph .node:visible')).to_have_count(5)
+    if output:
+        capture('near')
     click('#mapFit')
     expect(locate('#graph .node:visible')).to_have_count(30)
     page.set_viewport_size(dict(width=400, height=844))
@@ -164,7 +248,7 @@ def exercise(page, url, output=None):
     click('#faultPanel')
     locate('#type').select_option('down')
     click('#inject')
-    expect(locate('#plans')).to_contain_text('강제 종료')
+    expect(locate('#plans')).to_contain_text(text('Terminate', '강제 종료'))
     click('#new')
     click('#example')
     click('[data-example=triangle]')
@@ -173,7 +257,7 @@ def exercise(page, url, output=None):
     click('#partition')
     click('[data-id=S]')
     click('#inject')
-    expect(locate('#incidents')).to_contain_text('망 분할')
+    expect(locate('#incidents')).to_contain_text(text('Partition', '망 분할'))
     click('#incidents button')
     expect(locate('#incidents')).to_be_empty()
     click('#draft')
@@ -184,24 +268,65 @@ def exercise(page, url, output=None):
     expect(locate('#send')).to_be_enabled()
     expect(locate('[data-id=Relay]')).to_be_visible()
     click('#run')
-    expect(locate('#run')).to_have_text('실행')
+    expect(locate('#run')).to_have_text(text('Run', '실행'))
+    if output:
+        click('#example')
+        click('[data-example=bottleneck]')
+        capture('bottleneck')
+        click('#run')
+        expect(locate('#send')).to_be_enabled()
+        page.wait_for_function('document.querySelectorAll("#graph line.emphasis").length >= 3')
+        locate('#find').select_option('A:B')
+        expect(locate('#send')).to_have_text(text('Stop repeating', '반복 중단'))
+        expect(locate('#packet')).to_contain_text(text('Arrived', '도착'), timeout=9000)
+        capture('load')
+        click('[data-id=A]')
+        click('#configure')
+        capture('flow')
+        click('#run')
+        expect(locate('#run')).to_have_text(text('Run', '실행'))
+        click('#example')
+        click('[data-example=triangle]')
+        click('#run')
+        expect(locate('#send')).to_be_enabled()
+        locate('#find').select_option('A:S')
+        for kind in ['cut', 'loss', 'congestion', 'down']:
+            target = 'A' if kind == 'down' else 'A:S'
+            if kind == 'down':
+                click('[data-id=A]')
+            click('#faultPanel')
+            locate('#type').select_option(kind)
+            if kind == 'congestion':
+                locate('#value').fill('100')
+            click('#inject')
+            expect(locate('#active')).to_contain_text(text('Applied', '적용됨'))
+            capture(kind)
+            clear = locate(f'.item:has(> .pick[data-id="{target}"]) .fault button:visible')
+            clear.click()
+            expect(clear).to_have_count(0)
+        click('#run')
+        expect(locate('#run')).to_have_text(text('Run', '실행'))
     assert not errors, errors
 
 
 if __name__ == '__main__':
+    output = Path(sys.argv[1]) if len(sys.argv) > 1 else None
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as playwright:
-        server = subprocess.Popen([sys.executable, '-m', 'web_ui.server', '--web-port', '0', '--database',
-                                   str(Path(tmp) / 'ui.sqlite3')], stdout=subprocess.PIPE, text=True)
+        browser = playwright.chromium.launch(args=['--disable-gpu', '--disable-dev-shm-usage'])
         try:
-            browser = playwright.chromium.launch(args=['--disable-gpu', '--disable-dev-shm-usage'])
-            page = browser.new_page(viewport=dict(width=1360, height=880), locale='ko-KR')
-            try:
-                exercise(page, server.stdout.readline().strip(), Path(sys.argv[1]) if len(sys.argv)>1 else None)
-            except Exception:
-                print(page.locator('body').inner_text()[:900])
-                raise
-            finally:
-                browser.close()
+            for lang in ('en', 'ko'):
+                server = subprocess.Popen([sys.executable, '-m', 'web_ui.server', '--web-port', '0', '--database',
+                                           str(Path(tmp) / f'ui-{lang}.sqlite3')], stdout=subprocess.PIPE, text=True)
+                page = browser.new_page(viewport=dict(width=1360, height=880), locale='ko-KR')
+                try:
+                    exercise(page, server.stdout.readline().strip(), lang, output / lang if output else None)
+                    print(f'Workspace UI ({lang}) passed', flush=True)
+                except Exception:
+                    print(page.locator('body').inner_text()[:900])
+                    raise
+                finally:
+                    page.close()
+                    server.terminate()
+                    server.wait(timeout=8)
         finally:
-            server.terminate()
-            server.wait(timeout=8)
+            browser.close()

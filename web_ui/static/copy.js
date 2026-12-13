@@ -1,8 +1,9 @@
-export const states = {
-  draining: '남은 전송 처리 중', imported: '가져옴', skipped: '건너뜀',
-  starting: '시작 중', running: '실행 중', paused: '일시 정지', exit: '종료',
-  error: '실행 실패', stopped: '중지됨', finished: '완료', limit: '기록 한도 도달',
-};
+import { labels, tr } from './language.js';
+export const states = labels({
+  draining: ['Draining', '남은 전송 처리 중'], imported: ['Imported', '가져옴'], skipped: ['Skipped', '건너뜀'],
+  starting: ['Starting', '시작 중'], running: ['Running', '실행 중'], paused: ['Paused', '일시 정지'], exit: ['Exited', '종료'],
+  error: ['Run failed', '실행 실패'], stopped: ['Stopped', '중지됨'], finished: ['Finished', '완료'], limit: ['Record limit reached', '기록 한도 도달'],
+});
 
 export const kinds = {}, modes = {}, catalog = {};
 export function configure(data) {
@@ -19,7 +20,7 @@ export function gauge(value, total, divisions = 0) {
   const steps = divisions && divisions <= 12 ? `;--step:${100/divisions}%` : '';
   return `<i class="gauge" aria-hidden="true" style="--fill:${fill*100}%${steps}"></i>`;
 }
-export const pathText = (path) => path.join(' → ') || '경로 없음';
+export const pathText = (path) => path.join(' → ') || tr("No route", "경로 없음");
 // Reuse the same routing and acknowledgement symbols on the bench and in review.
 export function symbol(key) {
   const paths = {
@@ -39,7 +40,7 @@ export function faultText(f) {
   const value = f.value ? ` ${f.value} ${catalog.faults[f.type].unit}` : '';
   const direction = f.sender ? ` ${f.sender} → ${f.target.split(':').find(n => n !== f.sender)}` : '';
   const o = f.observed;
-  const observed = !o ? '' : o.low != null ? ` · 관측 ${o.low}–${o.high} ms`
-    : ` · ${o.taken}/${o.trials} ${direction ? '차단' : `(${(o.taken*100/o.trials).toFixed(1)} %)`}`;
+  const observed = !o ? '' : o.low != null ? tr(" · Observed {0}–{1} ms", " · 관측 {0}–{1} ms", o.low, o.high)
+    : ` · ${o.taken}/${o.trials} ${direction ? tr("blocked", "차단") : `(${(o.taken*100/o.trials).toFixed(1)} %)`}`;
   return (f.ackOnly ? 'ACK ' : '') + kinds[f.type] + direction + value + observed;
 }

@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { activeFaults, observe as decode, packetTrace } from '../web_ui/static/trace.js';
 import { execFileSync } from 'node:child_process';
+import { setLanguage } from '../web_ui/static/language.js';
+import { eventList } from '../web_ui/static/timeline.js';
 
 const scenario = {
   source: 'S', sink: 'T',
@@ -108,4 +110,26 @@ test('one inclusive cursor for route, traffic, queues, ACKs, faults, pause and c
   assert.equal(live.nodes.get('S').table, undefined);
   assert.equal(live.connections.size, 0);
   assert.equal(atTime(live, 450).nodes.get('S').pid, 81);
+});
+
+test('a stored packet event renders in English by default and switches without changing replay data', () => {
+  const view = observe(null, batch(events));
+  const trace = packetTrace(view, 1);
+  const eventTitle = {textContent: ''};
+  const eventListNode = {dataset: {}, classList: {toggle() {}}, innerHTML: ''};
+  globalThis.document = {documentElement: {}, getElementById: id => id === 'eventTitle' ? eventTitle : eventListNode};
+  try {
+    eventList(view, trace, 80);
+    assert.match(eventTitle.textContent, /Trace.*#1/);
+    assert.match(eventListNode.innerHTML, /Arrived · 30 ms/);
+    setLanguage('ko');
+    eventList(view, trace, 80);
+    assert.match(eventTitle.textContent, /#1 추적/);
+    assert.match(eventListNode.innerHTML, /도착 · 30 ms/);
+    assert.equal(trace.delivery.kind, 'deliver');
+    assert.equal(trace.delivery.ms, 30);
+  } finally {
+    delete globalThis.document;
+    setLanguage('en');
+  }
 });

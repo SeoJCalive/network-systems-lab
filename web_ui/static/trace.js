@@ -1,3 +1,4 @@
+import { tr } from './language.js';
 export const edge = (a, b) => [a, b].sort().join(':');
 
 // Both live and historical cursors come from the same controller reducer.
@@ -11,8 +12,8 @@ export function observe(view) {
   view.connections = new Set(Object.keys(view.connections));
   view.faults = new Map(Object.values(view.faults).map((f) => [f.fid, f]));
   const e = view.latest;
-  if (e) view.packet = `${e.flow ? e.flow+' ' : ''}#${e.id} ` + (e.kind === 'deliver' ? `도착 · ${e.path.join(' → ')} · ${e.ms} ms`
-    : e.kind === 'send' ? '전송' : `${e.node}에서 재전송 한도 도달`);
+  if (e) view.packet = `${e.flow ? e.flow+' ' : ''}#${e.id} ` + (e.kind === 'deliver' ? tr("Arrived · {0} · {1} ms", "도착 · {0} · {1} ms", e.path.join(' → '), e.ms)
+    : e.kind === 'send' ? tr("Transmission", "전송") : tr("Retry limit reached at {0}", "{0}에서 재전송 한도 도달", e.node));
   return view;
 }
 
