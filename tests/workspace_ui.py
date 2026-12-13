@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,35 +10,85 @@ import tempfile
 from playwright.sync_api import sync_playwright, expect
 
 
-def exercise(page, url, language, output=None):
+SIZES = [(1280, 720), (1024, 600), (1920, 1080)]
+AUDIT = Path(__file__).with_name('overflow.js').read_text(encoding='utf-8')
+
+
+def pseudo(text, code):
+    # Preserve placeholders, punctuation and numeric units in both variants.
+    def replace(match):
+        word = match[0]
+        if code == 'qps-long':
+            return word + 'x' * round(len(word) * .48)
+        return '字' * max(1, round(len(word) / 4))
+    return re.sub(r'[A-Za-z]+', replace, text)
+
+
+def test_locales(root):
+    # Only the isolated server sees these files. Exercise the real engine and UI together.
+    for folder in ('web_ui', 'nw_sim', 'scenarios'):
+        shutil.copytree(folder, root / folder, ignore=shutil.ignore_patterns('__pycache__'))
+    static = root / 'web_ui/static'
+    registry = static / 'languages.json'
+    codes = json.loads(registry.read_bytes())
+    for code in ('qps-long', 'qps-cjk'):
+        codes[code] = dict(name=code, locale='en-US')
+        data = json.loads((static / 'en.json').read_bytes())
+        for section in ('ui', 'engine'):
+            data[section] = {key: pseudo(value, code) for key, value in data[section].items()}
+        (static / f'{code}.json').write_text(json.dumps(data), encoding='utf-8')
+    registry.write_text(json.dumps(codes), encoding='utf-8')
+    return codes
+
+
+def exercise(page, url, language, data, failures, output=None):
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.set_default_timeout(5000)
     locate = page.locator
     click = page.click
-    text = lambda en, ko: ko if language == 'ko' else en
-    tall = {'editing', 'fault-sheet', 'examples', 'settings', 'timeline', 'inspector', 'manage', 'compare',
-            'metrics', 'three-mode', 'three-metrics', 'near', 'flow', 'load', 'cut', 'congestion', 'down'}
+    checks = 0
+    before = len(failures)
+
+    def text(en, ko):
+        if language in ('en', 'ko'):
+            return ko if language == 'ko' else en
+        if en in data['engine']:
+            return data['engine'][en]
+        ui = data['ui']
+        if en == 'Nodes 30':
+            return ui['nodes_30_links_60'].format(30, 49)
+        if en in ('Arrived', 'Read-only'):
+            template = ui['arrived_ms' if en == 'Arrived' else 'read_only']
+            return re.compile('.*'.join(map(re.escape, template.split('{0}'))))
+        key = {'Delay': 'delay_1_1_000_ms', 'Check the experiment file': 'check_the_experiment_file'}.get(en)
+        return ui[key or re.sub('[^a-z]+', '_', en.lower()).strip('_')]
 
     def capture(name):
+        nonlocal checks
         assert not errors, errors
-        for width, height in [(400, 844), (1360, 880)]:
+        for width, height in SIZES + [(400, 844), (1360, 880)]:
             page.set_viewport_size(dict(width=width, height=height))
             page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (name, width)
+            if (width, height) in SIZES:
+                checks += 1
+                for issue in page.evaluate(AUDIT):
+                    failure = f'{language} {width}x{height} {name}: {issue}'
+                    failures.append(failure)
+                    print(failure, flush=True)
             if language == 'en':
                 body = locate('body').inner_text().replace('한국어', '')
                 assert not re.search('[가-힣]', body), (name, width, re.findall(r'\S*[가-힣]\S*', body))
                 clipped = page.evaluate('''() => Array.from(document.querySelectorAll('button:not(.pick)'), b =>
                     !b.closest('details:not([open])') && b.clientWidth && b.scrollWidth > b.clientWidth + 2 ? b.textContent : null).filter(Boolean)''')
                 assert not clipped, (name, width, clipped)
-            if output:
+            if output and (width, height) in SIZES:
                 folder = output / str(width)
                 folder.mkdir(parents=True, exist_ok=True)
                 page.mouse.move(0, 0)
                 page.evaluate('window.scrollTo(0, 0)')
-                page.screenshot(path=folder / f'{name}.png', full_page=name in {'timeline', 'metrics', 'three-metrics'} or
-                                (width == 400 and name in tall))
+                page.screenshot(path=folder / f'{name}.png')
 
     def switch(lang):
         click('#preferences')
@@ -50,8 +101,8 @@ def exercise(page, url, language, output=None):
     expect(locate('#run')).to_be_enabled()
     expect(locate('html')).to_have_attribute('lang', 'en')
     expect(locate('#run')).to_have_text('Run')
-    if language == 'ko':
-        switch('ko')
+    if language != 'en':
+        switch(language)
         page.reload()
     expect(locate('html')).to_have_attribute('lang', language)
     expect(locate('#run')).to_be_enabled()
@@ -75,13 +126,11 @@ def exercise(page, url, language, output=None):
     page.set_viewport_size(dict(width=1360, height=880))
     click('#records')
     expect(locate('#recordsList')).to_contain_text(text('No run records yet.', '아직 실행 기록이 없습니다.'))
-    if output:
-        capture('empty')
+    capture('empty')
     click('#closeReview')
     click('#new')
     expect(locate('#run')).to_be_disabled()
-    if output:
-        capture('blank')
+    capture('blank')
     click('#graph', position=dict(x=240, y=170))
     click('#add')
     click('#graph', position=dict(x=690, y=300))
@@ -99,9 +148,8 @@ def exercise(page, url, language, output=None):
     for kind in ['cut', 'loss', 'congestion', 'jitter', 'duplicate', 'reorder', 'oneway', 'latency']:
         locate('#type').select_option(kind)
         expect(locate('#inject')).to_be_enabled()
-    if output:
-        locate('#type').select_option('latency')
-        capture('fault-sheet')
+    locate('#type').select_option('latency')
+    capture('fault-sheet')
     click('#configure')
     click('#addFlow')
     expect(locate('#pair')).to_contain_text('F2')
@@ -137,13 +185,11 @@ def exercise(page, url, language, output=None):
     click('[data-example=dual]')
     expect(locate('#nextStep')).to_contain_text('R1B')
     capture('example-start')
-    if output:
-        click('#configure')
-        capture('settings')
-        click('#closeSettings')
+    click('#configure')
+    capture('settings')
+    click('#closeSettings')
     click('[aria-controls=plan]')
-    if output:
-        capture('schedule')
+    capture('schedule')
     # Replace the preset schedule with a fault injected directly on the map.
     while locate('[data-remove]').count():
         locate('[data-remove]').first.click()
@@ -158,15 +204,13 @@ def exercise(page, url, language, output=None):
     expect(locate('.stopped [data-id=R1]')).to_be_visible()
     click('[data-id=Agent]')
     expect(locate('#brief')).to_contain_text('R1B')
-    if output:
-        capture('detour')
+    capture('detour')
     click('#send')
     expect(locate('#packet')).to_contain_text(text('Arrived', '도착'))
     capture('run')
     click('#packet button')
     expect(locate('#steps button')).to_have_count(5)
-    if output:
-        capture('hop0')
+    capture('hop0')
     click('#nextHop')
     expect(locate('#steps [aria-current=true] b')).to_have_text('Agent')
     capture('hop1')
@@ -176,28 +220,26 @@ def exercise(page, url, language, output=None):
     expect(locate('#send')).not_to_be_visible()
     expect(locate('#inject')).not_to_be_visible()
     capture('trace')
-    if output:
-        click('#nextHop')
-        expect(locate('#steps [aria-current=true] b')).to_have_text('R2B')
-        capture('hop3')
-        click('#nextHop')
-        expect(locate('#steps [aria-current=true] b')).to_have_text('Monitor')
-        capture('hop4')
+    click('#nextHop')
+    expect(locate('#steps [aria-current=true] b')).to_have_text('R2B')
+    capture('hop3')
+    click('#nextHop')
+    expect(locate('#steps [aria-current=true] b')).to_have_text('Monitor')
+    capture('hop4')
     click('#untrace')
     expect(locate('#send')).to_be_enabled()
     click('.fault button:visible')
     expect(locate('.stopped')).to_have_count(0)
-    if output:
-        click('[aria-controls=summaryLine]')
-        capture('recent')
-        click('#logs')
-        expect(locate('#eventList .event').first).to_be_visible()
-        capture('timeline')
-        click('[aria-controls=flows]')
-        click('[data-id=Agent]')
-        click('#expand')
-        expect(locate('#observation')).to_contain_text('127.0.0.1:')
-        capture('inspector')
+    click('[aria-controls=summaryLine]')
+    capture('recent')
+    click('#logs')
+    expect(locate('#eventList .event').first).to_be_visible()
+    capture('timeline')
+    click('[aria-controls=flows]')
+    click('[data-id=Agent]')
+    click('#expand')
+    expect(locate('#observation')).to_contain_text('127.0.0.1:')
+    capture('inspector')
     click('#draft')
     expect(locate('#run')).to_have_text(text('Stop and restart', '중지 후 새로 실행'))
     click('#draft')
@@ -221,24 +263,22 @@ def exercise(page, url, language, output=None):
     boxes.nth(1).check()
     boxes.first.check()
     capture('records')
-    if output:
-        click('#manage summary')
-        capture('manage')
-        click('#manage summary')
+    click('#manage summary')
+    capture('manage')
+    click('#manage summary')
     click('#compare')
     expect(locate('#matched')).to_have_attribute('aria-busy', 'false')
     compare_at = locate('#aligned').input_value()
-    other = text('ko', 'en')
+    other = 'ko' if language == 'en' else 'en'
     switch(other)
-    expect(locate('#reviewTitle')).to_have_text(text('실행 비교', 'Compare runs'))
+    expect(locate('#reviewTitle')).to_have_text('실행 비교' if other == 'ko' else 'Compare runs')
     expect(locate('#aligned')).to_have_value(compare_at)
     switch(language)
     expect(locate('#matched')).to_have_attribute('aria-busy', 'false')
     capture('compare')
-    if output:
-        click('.allMetrics summary')
-        capture('metrics')
-        click('.allMetrics summary')
+    click('.allMetrics summary')
+    capture('metrics')
+    click('.allMetrics summary')
     click('#change')
     expect(locate('#matched')).to_have_attribute('aria-busy', 'false')
     times = locate('.maps [data-at]').evaluate_all('buttons => buttons.map(b => Number(b.dataset.at))')
@@ -247,7 +287,7 @@ def exercise(page, url, language, output=None):
     expect(locate('#status')).to_contain_text(text('Read-only', '읽기 전용'))
     assert int(locate('#moment').input_value()) == times[0]
     switch(other)
-    expect(locate('#status')).to_contain_text(text('읽기 전용', 'Read-only'))
+    expect(locate('#status')).to_contain_text('읽기 전용' if other == 'ko' else 'Read-only')
     assert int(locate('#moment').input_value()) == times[0]
     switch(language)
     expect(locate('#status')).to_contain_text(text('Read-only', '읽기 전용'))
@@ -259,15 +299,13 @@ def exercise(page, url, language, output=None):
     if not locate('#modes').is_visible():
         click('#configure')
     click('#modes')
-    if output:
-        capture('trials')
+    capture('trials')
     click('#startTrials')
     expect(locate('#comparison:visible .maps .graph')).to_have_count(3, timeout=35000)
     expect(locate('#matched')).to_have_attribute('aria-busy', 'false')
     capture('three-mode')
-    if output:
-        click('.allMetrics summary')
-        capture('three-metrics')
+    click('.allMetrics summary')
+    capture('three-metrics')
     click('#closeReview')
     net = json.loads(Path('scenarios/triangle.json').read_text())
     net.update(nodes=[dict(id=f'N{i}', x=80+i%6*157, y=40+i//6*72) for i in range(30)],
@@ -279,8 +317,7 @@ def exercise(page, url, language, output=None):
     click('[data-id=N15]')
     click('#near')
     expect(locate('#graph .node:visible')).to_have_count(5)
-    if output:
-        capture('near')
+    capture('near')
     click('#mapFit')
     expect(locate('#graph .node:visible')).to_have_count(30)
     page.set_viewport_size(dict(width=400, height=844))
@@ -313,58 +350,61 @@ def exercise(page, url, language, output=None):
     expect(locate('[data-id=Relay]')).to_be_visible()
     click('#run')
     expect(locate('#run')).to_have_text(text('Run', '실행'))
-    if output:
-        click('#example')
-        click('[data-example=bottleneck]')
-        capture('bottleneck')
-        click('#run')
-        expect(locate('#send')).to_be_enabled()
-        page.wait_for_function('document.querySelectorAll("#graph line.emphasis").length >= 3')
-        locate('#find').select_option('A:B')
-        expect(locate('#send')).to_have_text(text('Stop repeating', '반복 중단'))
-        expect(locate('#packet')).to_contain_text(text('Arrived', '도착'), timeout=9000)
-        capture('load')
-        click('[data-id=A]')
-        click('#configure')
-        capture('flow')
-        click('#run')
-        expect(locate('#run')).to_have_text(text('Run', '실행'))
-        click('#example')
-        click('[data-example=triangle]')
-        click('#run')
-        expect(locate('#send')).to_be_enabled()
-        locate('#find').select_option('A:S')
-        for kind in ['cut', 'loss', 'congestion', 'down']:
-            target = 'A' if kind == 'down' else 'A:S'
-            if kind == 'down':
-                click('[data-id=A]')
-            click('#faultPanel')
-            locate('#type').select_option(kind)
-            if kind == 'congestion':
-                locate('#value').fill('100')
-            click('#inject')
-            expect(locate('#active')).to_contain_text(text('Applied', '적용됨'))
-            capture(kind)
-            clear = locate(f'.item:has(> .pick[data-id="{target}"]) .fault button:visible')
-            clear.click()
-            expect(clear).to_have_count(0)
-        click('#run')
-        expect(locate('#run')).to_have_text(text('Run', '실행'))
+    click('#example')
+    click('[data-example=bottleneck]')
+    capture('bottleneck')
+    click('#run')
+    expect(locate('#send')).to_be_enabled()
+    page.wait_for_function('document.querySelectorAll("#graph line.emphasis").length >= 3')
+    locate('#find').select_option('A:B')
+    expect(locate('#send')).to_have_text(text('Stop repeating', '반복 중단'))
+    expect(locate('#packet')).to_contain_text(text('Arrived', '도착'), timeout=9000)
+    capture('load')
+    click('[data-id=A]')
+    click('#configure')
+    capture('flow')
+    click('#run')
+    expect(locate('#run')).to_have_text(text('Run', '실행'))
+    click('#example')
+    click('[data-example=triangle]')
+    click('#run')
+    expect(locate('#send')).to_be_enabled()
+    locate('#find').select_option('A:S')
+    for kind in ['cut', 'loss', 'congestion', 'down']:
+        target = 'A' if kind == 'down' else 'A:S'
+        if kind == 'down':
+            click('[data-id=A]')
+        click('#faultPanel')
+        locate('#type').select_option(kind)
+        if kind == 'congestion':
+            locate('#value').fill('100')
+        click('#inject')
+        expect(locate('#active')).to_contain_text(text('Applied', '적용됨'))
+        capture(kind)
+        clear = locate(f'.item:has(> .pick[data-id="{target}"]) .fault button:visible')
+        clear.click()
+        expect(clear).to_have_count(0)
+    click('#run')
+    expect(locate('#run')).to_have_text(text('Run', '실행'))
     assert not errors, errors
+    print(f'Workspace UI ({language}): {checks} checks, {len(failures)-before} issues', flush=True)
 
 
 if __name__ == '__main__':
     output = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+    failures = []
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as playwright:
-        browser = playwright.chromium.launch(args=['--disable-gpu', '--disable-dev-shm-usage'])
+        root = Path(tmp)
+        codes = test_locales(root)
+        browser = playwright.chromium.launch(headless=True, args=['--disable-gpu', '--disable-dev-shm-usage'])
         try:
-            for lang in ('en', 'ko'):
+            for lang in codes:
                 server = subprocess.Popen([sys.executable, '-m', 'web_ui.server', '--web-port', '0', '--database',
-                                           str(Path(tmp) / f'ui-{lang}.sqlite3')], stdout=subprocess.PIPE, text=True)
+                                           str(root / f'ui-{lang}.sqlite3')], cwd=root, stdout=subprocess.PIPE, text=True)
                 page = browser.new_page(viewport=dict(width=1360, height=880), locale='ko-KR')
                 try:
-                    exercise(page, server.stdout.readline().strip(), lang, output / lang if output else None)
-                    print(f'Workspace UI ({lang}) passed', flush=True)
+                    data = json.loads((root / f'web_ui/static/{lang}.json').read_bytes())
+                    exercise(page, server.stdout.readline().strip(), lang, data, failures, output / lang if output else None)
                 except Exception:
                     print(page.locator('body').inner_text()[:900])
                     raise
@@ -374,3 +414,4 @@ if __name__ == '__main__':
                     server.wait(timeout=8)
         finally:
             browser.close()
+    assert not failures, '\n'.join(failures)
