@@ -26,9 +26,9 @@ Pause `R1` → reroute via `R1B` → trace packet `#1`
 
 **Windows 10/11 x64 · Desktop** — No Python installation needed.
 
-1. Download `NetworkSystemsLab-windows-x64.zip` from the [release assets](https://github.com/SeoJCalive/network-systems-lab/releases) when available. Extract the entire folder.
+1. Download `NetworkSystemsLab-0.1.0-windows-x64.zip` from the [v0.1.0 release](https://github.com/SeoJCalive/network-systems-lab/releases/tag/v0.1.0) (or the [latest release](https://github.com/SeoJCalive/network-systems-lab/releases/latest)) and extract the entire folder.
 2. Keep `_internal` next to `NetworkSystemsLab.exe` and double-click the EXE. The window needs the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and .NET Framework 4.6.2 or later.
-3. Choose **Examples**, then **Run**. Closing the window stops the local server and its nodes.
+3. Choose **Examples**, then **Run**. Open **Settings** at the top right to switch the language or adjust the UI scale. Closing the window stops the local server and its nodes.
 
 The EXE is unsigned. Microsoft Defender SmartScreen or antivirus software may warn or block it. Verify the source before running; don't disable protection.
 
@@ -38,9 +38,9 @@ The EXE is unsigned. Microsoft Defender SmartScreen or antivirus software may wa
 python3 -m web_ui.server --web-port 8080
 ```
 
-Open `http://127.0.0.1:8080` in your browser. Edit the links between the three starter nodes (`S`, `A`, `T`) and click **Run**, or load a built-in topology from the Examples menu at the top.
+Open `http://127.0.0.1:8080` in your browser. Edit the links between the three starter nodes (`S`, `A`, `T`) and click **Run**, or load a built-in topology from **Examples** at the top.
 
-Both modes use the same workspace. **Save** writes the topology, flows and fault schedule to an editable `.network.json` experiment. Use **Open** to load it. Export a trace from **Records** instead to replay what actually happened.
+Both launch modes run the same local web server, lab engine, and workspace UI: the desktop app simply starts `web_ui.server` on a free `127.0.0.1` port inside a dedicated window and shuts it down on close. **Save** writes the topology, flows, and fault schedule to an editable `.network.json` experiment, and **Open** loads it in either mode. Export a trace from **Records** instead to replay what actually happened.
 
 <details>
 <summary>Build the Windows ZIP from source</summary>
@@ -53,7 +53,7 @@ py -3.14 -m venv .venv
 .\.venv\Scripts\python.exe build_windows.py
 ```
 
-The archive is `dist/NetworkSystemsLab-windows-x64.zip`. The browser and CLI do not need these packages.
+The archive is `dist/NetworkSystemsLab-0.1.0-windows-x64.zip`. The browser and CLI do not need these packages.
 
 </details>
 
@@ -68,7 +68,7 @@ Clicking **Run** spawns a separate Python process with its own TCP port for each
 
 Pause suspends the entire node process (`NtSuspendProcess`/`NtResumeProcess` on Windows, `SIGSTOP`/`SIGCONT` on Linux). You can also kill and restart nodes, cut links, partition the network, or introduce latency, packet loss, and congestion, immediately or on a schedule.
 
-Run history is shared across launch modes in `network-systems-lab/history.sqlite3` under `%LOCALAPPDATA%` on Windows or `$XDG_DATA_HOME` (default `~/.local/share`) on Linux.
+Run history is shared across launch modes in `network-systems-lab/history.sqlite3` under `%LOCALAPPDATA%` on Windows or `$XDG_DATA_HOME` (default `~/.local/share`) on Linux. Language and UI scale preferences are stored in that same database in the desktop app, and in `localStorage` per browser profile in browser mode.
 
 ## Inside the Sandbox
 
@@ -110,7 +110,7 @@ Run fixed routing, distance-vector (DV), and link-state (LS) back to back with t
   <img width="100%" src="docs/assets/three-mode.png" alt="Fixed routing, distance-vector, and link-state compared at 0.555 s after pausing R1; only link-state has switched to the lower path">
 </picture>
 
-**+0.555 s after pausing `R1`** — In this run, link-state finished rerouting in **553 ms**, while fixed routing and distance-vector had not switched yet.
+**+0.555 s after pausing `R1`** — In this run, link-state finished rerouting in **550 ms**, while fixed routing and distance-vector had not switched yet.
 
 <details>
 <summary>Rewind past runs or replay under the same conditions</summary>
@@ -118,6 +118,26 @@ Run fixed routing, distance-vector (DV), and link-state (LS) back to back with t
 Every run is stored automatically in Python's built-in `sqlite3`. Scrub to any earlier timestamp to inspect the topology and routes at that moment without spawning workers, or copy a run—including manual sends and faults converted into a relative schedule—as the starting point for your next experiment.
 
 You can also place any two runs side by side to compare per-flow send volume and unique delivery rate.
+
+</details>
+
+### Window-fitting layout and settings
+
+The workspace fits the window without outer page scrolling: the header, toolbar, and bottom area keep fixed heights while the map fills the remaining space. Depending on the current view, the bottom area groups **Flow**, **Schedule**, **Hop history**, **Recent events**, and **Timeline · All events** into tabs. When the top bar narrows, lower-priority buttons shrink to icons and fold into the **More** (`⋯`) menu instead of wrapping to a second row.
+
+Open **Settings** at the top right to change **Language** (`English`, `한국어`) immediately without reloading or set **UI scale** (`Auto`, `80%`, `90%`, `100%`, `110%`, `125%`). Above `1280×720`, the layout stretches to fill the window; below `1280×720`, the entire workspace scales down proportionally so everything stays on screen. Even when a larger manual scale is selected, zoom is capped to fit the window without page scroll.
+
+![Settings — Network Systems Lab v0.1.0](docs/assets/settings.png)
+
+<details>
+<summary>Add a language</summary>
+
+All UI, HTML, engine, event, and format strings for a language live in one JSON file under `web_ui/static/`:
+
+1. Copy [`web_ui/static/en.json`](web_ui/static/en.json) to `web_ui/static/<code>.json` and translate the values under `ui`, `engine`, `events`, and `formats`, keeping placeholders such as `{0}` and `%(...)s` unchanged.
+2. Add the language code with its display `name` and `locale` to [`web_ui/static/languages.json`](web_ui/static/languages.json).
+
+Missing entries fall back to English, and the CLI accepts any registered code via `NSL_LANG=<code>`. Right-to-left (RTL) layouts are out of scope. Run `python3 -m unittest` to verify key completeness and placeholders, and `python3 tests/workspace_ui.py` (with Playwright Chromium) to check for clipping or overflow.
 
 </details>
 
@@ -160,7 +180,11 @@ python3 main.py --help
 ```bash
 python3 -m unittest
 node --test tests/test_trace.mjs
+# UI and overflow checks across registered languages and test pseudo-locales (requires Playwright Chromium)
+python3 tests/workspace_ui.py
 ```
+
+`tests/workspace_ui.py` checks `1280×720`, `1024×600`, and `1920×1080` across every registered language plus two test-only pseudo-locales (expanded-length and short CJK).
 
 </details>
 
