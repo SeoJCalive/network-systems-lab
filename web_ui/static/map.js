@@ -158,7 +158,8 @@ export function topology(root, s, clear) {
           }
         }
         box.classList.toggle('steep', Math.abs(dy) > Math.abs(dx)*2);
-        box.classList.toggle('rising', dx*dy < 0);
+        box.classList.toggle('level', Math.abs(dy) < Math.abs(dx)*.25);
+        box.classList.toggle('rising', dx*dy < 0 && Math.abs(dy) >= Math.abs(dx)*.25);
         entry.angle = Math.atan2((b.y-a.y)*sy, (b.x-a.x)*sx)*180/Math.PI;
         for (const line of [entry.line, entry.hit, entry.pulse]) {
           line.setAttribute('x1', (a.x-cx)*sx + root.clientWidth/2);
