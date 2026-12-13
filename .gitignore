@@ -14,3 +14,6 @@ node_modules/
 *.trace.json
 trace.json
 *.network.json
+/build/
+/dist/
+/.venv/
