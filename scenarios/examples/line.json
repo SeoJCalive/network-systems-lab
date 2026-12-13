@@ -1,6 +1,6 @@
 {
-  "name": "직선 중계",
-  "description": "수동 전송 · 도착 확인만 사라질 때",
+  "name": "Line topology",
+  "description": "Manual sends · Destination ACK loss",
   "scenario": {
     "version": 1,
     "seed": 42,

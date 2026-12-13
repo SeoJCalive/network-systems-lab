@@ -1,6 +1,6 @@
 {
-  "name": "직통과 경유",
-  "description": "수동 전송 · A–T가 혼잡할 때",
+  "name": "Direct and alternate paths",
+  "description": "Manual sends · Congestion on A–T",
   "scenario": {
     "version": 1,
     "seed": 42,

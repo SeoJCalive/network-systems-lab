@@ -1,5 +1,4 @@
 """Same-origin control API on localhost. Only the asyncio thread touches Lab."""
-import argparse
 import asyncio
 import json
 import mimetypes
@@ -16,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 from nw_sim.compare import compare, conditions
 from nw_sim.history import DEFAULT_DB, History, unpack
 from nw_sim.lab import LOCAL, Lab
+from nw_sim.language import EVIDENCE_TERMS, KOREAN, cli_parser, language, localize
 from nw_sim.scenario import PRESETS, MODES, examples, load, require, validate
 from nw_sim.faults import FAULTS
 from nw_sim.routing import ROUTERS
@@ -54,7 +54,7 @@ class API:
             if path == '/api/network':
                 return validate(body)
             if path == '/api/import':
-                require(not busy, '실행을 마친 뒤 기록을 가져오세요.')
+                require(not busy, 'Finish the run before importing records.')
                 keys = history.import_trace(body.get('trace'))
                 if keys:
                     history.prune()
@@ -63,7 +63,7 @@ class API:
                 if path == '/api/delete':
                     history.delete(body.get('keys'), defer=busy)
                 else:
-                    require(not busy, '실행을 마친 뒤 보존 기준을 변경하세요.')
+                    require(not busy, 'Finish the run before changing retention limits.')
                     history.retention(body.get('days'), body.get('mib'))
                 if not busy and any(not history.db.execute('SELECT 1 FROM runs WHERE key=?', (r.key,)).fetchone() for r in lab.runs):
                     lab.runs = []
@@ -71,19 +71,19 @@ class API:
             if path in ('/api/start', '/api/relaunch'):
                 if path == '/api/relaunch':
                     require(lab.runs and body.get('key') == lab.runs[0].key and not lab.comparing,
-                            '실행이 바뀌었습니다.')
+                            'The current run changed.')
                     validate(body.get('scenario'))
-                    require(body.get('mode') in MODES, '라우팅 방식을 선택하세요.')
+                    require(body.get('mode') in MODES, 'Select a routing method.')
                     await lab.close()
                 lab.start(body.get('scenario'), body.get('mode'), body.get('repetitions', 1))
                 return dict(ok=True, key=lab.runs[0].key, batch=lab.runs[0].batch)
-            require(lab.runs and body.get('key') == lab.runs[0].key, '실행이 바뀌었습니다.')
+            require(lab.runs and body.get('key') == lab.runs[0].key, 'The current run changed.')
             if path == '/api/stop':
                 await lab.close()
                 return {'ok': True}
             run = lab.runs[0]
             require(not lab.comparing and run.status == 'running' and not run.stop.is_set(),
-                    '실행 중인 망이 없습니다.')
+                    'No network is running.')
             if path == '/api/send':
                 run.send_packets(body.get('count', 1), body.get('interval'), body.get('flow'))
             elif path == '/api/repeat-stop':
@@ -96,11 +96,23 @@ class API:
                 raise ValueError('Unknown command')
             return {'ok': True}
         if path == '/api/catalog':
-            return dict(modes={k: dict(label=m.label, columns=m.columns, reason=m.reason) for k, m in ROUTERS.items()},
-                        reliability={k: r.label for k, r in SCHEMES.items()}, maxRetries=MAX_RETRIES,
-                        faults={k: rule.public() for k, rule in FAULTS.items()},
-                        metrics={k: dict(label=m.label, unit=m.unit) for k, m in METRICS.items()},
-                        examples={k: dict(name=d['name'], description=d['description']) for k, d in self.catalog.items()})
+            lang = language(query.get('lang', ['en'])[0])
+
+            def copy(value):
+                if isinstance(value, dict):
+                    return {k: copy(v) for k, v in value.items()}
+                if isinstance(value, list):
+                    return [copy(v) for v in value]
+                return localize(value, lang) if isinstance(value, str) else value
+
+            data = copy(dict(modes={k: dict(label=m.label, columns=m.columns, reason=m.reason) for k, m in ROUTERS.items()},
+                             reliability={k: r.label for k, r in SCHEMES.items()}, maxRetries=MAX_RETRIES,
+                             faults={k: rule.public() for k, rule in FAULTS.items()},
+                             metrics={k: dict(label=m.label, unit=m.unit) for k, m in METRICS.items()},
+                             examples={k: dict(name=d['name'], description=d['description']) for k, d in self.catalog.items()}))
+            data['evidence'] = ({k: KOREAN[k] for k in EVIDENCE_TERMS} if lang == 'ko' else
+                                {KOREAN[k]: k for k in EVIDENCE_TERMS})
+            return data
         if path == '/api/presets':
             return self.presets
         if path == '/api/examples':
@@ -165,14 +177,14 @@ class API:
             keys = query.get('key', [])
             if param('batch'):
                 keys = [r['key'] for r in history.records(batch=param('batch')) if r['status'] == 'finished']
-            require(not param('batch') or len(keys) >= len(MODES), '비교를 마친 기록이 부족합니다.')
-            require(param('batch') or len(keys) == 2, '비교할 기록 두 개를 선택하세요.')
+            require(not param('batch') or len(keys) >= len(MODES), 'Not enough finished runs to compare.')
+            require(param('batch') or len(keys) == 2, 'Select two records to compare.')
             return compare(history, keys, int(param('anchor', 0)), param('flow'), param('full') == '1')
         require(path == '/api/view', 'Unknown resource')
         if not key and not live:
             return result
         limit = int(param('limit', 80))
-        require(1 <= limit <= 100000, '조회 범위를 확인하세요.')
+        require(1 <= limit <= 100000, 'Check the query range.')
         window = (int(param('from')), int(param('to'))) if param('from') and param('to') else None
         return dict(result, view=history.view(key or live['key'], int(param('at')) if param('at') else None,
                                                int(param('packet', 0)), limit, live, window, param('flow')))
@@ -202,6 +214,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(403)
             return
         url = urlsplit(self.path)
+        query = parse_qs(url.query)
+        lang = language(query.get('lang', ['en'])[0])
         try:
             body = None
             if self.command == 'POST':
@@ -209,7 +223,7 @@ class Handler(BaseHTTPRequestHandler):
                         self.headers.get_content_type() == 'application/json', 'Expected same-origin JSON')
                 size = int(self.headers.get('Content-Length', 0))
                 maximum = 128 if url.path == '/api/import' else 5
-                require(0 < size <= maximum * 1024**2, f'파일은 {maximum} MB 이하로 선택하세요.')
+                require(0 < size <= maximum * 1024**2, f'Select a file no larger than {maximum} MB.')
                 body = json.loads(self.rfile.read(size))
                 require(isinstance(body, dict), 'Expected object')
             elif not url.path.startswith('/api/'):
@@ -219,13 +233,13 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self.reply(200, file.read_bytes(), mimetypes.guess_type(file)[0])
                 return
-            req = self.server.api.request(url.path, parse_qs(url.query), body)
+            req = self.server.api.request(url.path, query, body)
             result = asyncio.run_coroutine_threadsafe(req, self.server.loop).result(timeout=120)
             self.reply(200, result if isinstance(result, bytes) else json.dumps(result, separators=(',', ':')).encode())
         except sqlite3.Error:
-            self.reply(500, json.dumps({'error': '기록 저장소를 확인하세요.'}).encode())
+            self.reply(500, json.dumps({'error': localize('Check the records database.', lang)}).encode())
         except (ValueError, RecursionError) as exc:
-            self.reply(400, json.dumps({'error': str(exc)}).encode())
+            self.reply(400, json.dumps({'error': localize(str(exc), lang)}).encode())
         except (TimeoutError, ConnectionError):
             self.close_connection = True
 
@@ -267,7 +281,9 @@ async def serve(port, path=DEFAULT_DB):
 
 
 if __name__ == '__main__':
-    parser = argparse.ArgumentParser(description=__doc__)
+    lang = language()
+    parser = cli_parser(lang, description=localize(__doc__, lang),
+                        epilog=localize('Use NSL_LANG=ko for Korean output.', lang))
     parser.add_argument('--web-port', type=int, default=8080)
     parser.add_argument('--database', type=Path, default=DEFAULT_DB)
     args = parser.parse_args()

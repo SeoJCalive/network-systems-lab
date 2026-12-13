@@ -4,9 +4,25 @@ import unittest
 
 from web_ui.server import API
 from nw_sim.scenario import PRESETS, load
+from nw_sim.reliability import MAX_RETRIES
 
 
 class ControlTests(unittest.IsolatedAsyncioTestCase):
+    async def test_catalog_localizes_labels_without_changing_codes_or_limits(self):
+        api = API(':memory:')
+        self.addAsyncCleanup(api.lab.close)
+        en = await api.request('/api/catalog', {}, None)
+        ko = await api.request('/api/catalog', {'lang': ['ko']}, None)
+        self.assertEqual(en['modes']['dv']['label'], 'Distance vector (DV)')
+        self.assertEqual(ko['modes']['dv']['label'], '거리 벡터(DV)')
+        self.assertEqual(en['examples']['bottleneck']['name'], 'Shared bottleneck')
+        self.assertEqual(ko['examples']['bottleneck']['name'], '병목 나눠 쓰기')
+        for catalog in (en, ko):
+            self.assertEqual(catalog['faults']['loss']['unit'], '%')
+            self.assertEqual(catalog['faults']['loss']['maximum'], 100)
+            self.assertEqual(catalog['faults']['loss']['target'], 'link')
+            self.assertEqual(catalog['maxRetries'], MAX_RETRIES)
+
     async def test_bad_scenario_cannot_start_processes(self):
         api = API(':memory:')
         for doc in [None, {}, {'nodes': True}, api.presets['line'] | {'source': 'unknown'}]:

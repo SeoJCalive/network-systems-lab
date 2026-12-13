@@ -291,7 +291,7 @@ class History:
         version = db.execute('PRAGMA user_version').fetchone()[0]
         if version > SCHEMA:
             db.close()
-            raise ValueError('더 새 버전의 기록 DB입니다. 이 버전에서는 열 수 없습니다.')
+            raise ValueError('This version cannot open a newer records database.')
         db.execute('PRAGMA journal_mode=WAL')
         db.execute('PRAGMA synchronous=NORMAL')
         with db:
@@ -393,7 +393,7 @@ class History:
 
     def get(self, key):
         row = self.db.execute('SELECT scenario,summary FROM runs WHERE key=?', (key,)).fetchone()
-        require(row, '실행 기록이 없습니다.')
+        require(row, 'Run record not found.')
         return json.loads(row[0]), json.loads(row[1])
 
     def events(self, key, *kinds):
@@ -512,10 +512,10 @@ class History:
         return dict(bytes=total, days=row[0] if row else None, mib=row[1] if row else None)
 
     def delete(self, keys, *, defer=False):
-        require(isinstance(keys, list) and keys and all(isinstance(k, str) for k in keys), '기록을 선택하세요.')
+        require(isinstance(keys, list) and keys and all(isinstance(k, str) for k in keys), 'Select records.')
         with self.batch():
             for key in keys:
-                require(self.get(key)[1]['status'] in FINISHED, '종료한 실행만 지울 수 있습니다.')
+                require(self.get(key)[1]['status'] in FINISHED, 'Only finished runs can be deleted.')
             self.db.execute('CREATE TABLE IF NOT EXISTS removed (key TEXT PRIMARY KEY)')
             for key in keys:
                 self.db.execute('INSERT INTO removed VALUES (?)', (key,))
@@ -536,7 +536,7 @@ class History:
 
     def retention(self, days, mib):
         for value in (days, mib):
-            require(value is None or type(value) is int and 1 <= value <= 1000000, '보존 기준을 확인하세요.')
+            require(value is None or type(value) is int and 1 <= value <= 1000000, 'Check the retention limits.')
         self.db.execute('INSERT OR REPLACE INTO settings VALUES (1,?,?)', (days, mib))
         return self.prune()
 
@@ -559,9 +559,9 @@ class History:
 
     def chunk(self, key, part=0):
         s, summary = self.get(key)
-        require(summary['status'] in FINISHED, '종료한 기록을 선택하세요.')
+        require(summary['status'] in FINISHED, 'Select a finished run.')
         total = self.db.execute('SELECT coalesce(max(i),0) FROM events WHERE run=?', (key,)).fetchone()[0]
-        require(0 <= part < total or part == total == 0, '조각 순서를 확인하세요.')
+        require(0 <= part < total or part == total == 0, 'Check the chunk order.')
         # part is the zero-based event offset. Newline records stream back through the v1 validator.
         data = bytearray()
         if not part:
@@ -573,7 +573,7 @@ class History:
                 break
             data.extend(line)
             stop += 1
-        require(stop > part or not total, '한 이벤트가 조각 크기를 넘습니다.')
+        require(stop > part or not total, 'An event exceeds the chunk size limit.')
         if part == 0 and stop == total and len(data) < CHUNK_BYTES // 2:
             legacy = self.export([key])
             if len(json.dumps(legacy)) <= CHUNK_BYTES:
@@ -582,19 +582,19 @@ class History:
                     digest=hashlib.sha256(data).hexdigest(), data=base64.b64encode(data).decode())
 
     def import_chunk(self, chunk):
-        require(len(json.dumps(chunk)) <= CHUNK_BYTES, '조각은 32 MiB 이하여야 합니다.')
+        require(len(json.dumps(chunk)) <= CHUNK_BYTES, 'Chunks must be 32 MiB or smaller.')
         keep = False
         try:
             run, start, stop, total = (chunk.get(k) for k in ('run', 'part', 'next', 'total'))
             require(isinstance(run, str) and all(type(i) is int for i in (start, stop, total))
-                    and 0 <= start < stop <= total and isinstance(chunk.get('data'), str), '조각 번호를 확인하세요.')
+                    and 0 <= start < stop <= total and isinstance(chunk.get('data'), str), 'Check the chunk number.')
             data = base64.b64decode(chunk['data'], validate=True)
             require(data.endswith(b'\n') and data.count(b'\n') == stop-start + int(start == 0)
-                    and hashlib.sha256(data).hexdigest() == chunk.get('digest'), '손상된 조각입니다.')
+                    and hashlib.sha256(data).hexdigest() == chunk.get('digest'), 'This chunk is corrupted.')
             if not self.incoming:
-                require(start == 0, '첫 조각부터 선택하세요.')
+                require(start == 0, 'Select the first chunk first.')
                 self.incoming = (run, total, 0, tempfile.TemporaryFile())
-            require(self.incoming[:3] == (run, total, start), '누락되거나 중복된 조각입니다.')
+            require(self.incoming[:3] == (run, total, start), 'Chunk missing or duplicated.')
             stream = self.incoming[-1]
             stream.write(data)
             if stop < total:
@@ -604,7 +604,7 @@ class History:
             stream.seek(0)
             header = json.loads(stream.readline())
             require(isinstance(header, dict) and isinstance(header.get('summary'), dict)
-                    and header['summary'].get('key') == run, '실행 번호를 확인하세요.')
+                    and header['summary'].get('key') == run, 'Check the run ID.')
             header['events'] = map(json.loads, stream)
             return self.import_runs([header], False)
         finally:
@@ -626,10 +626,10 @@ class History:
         legacy = isinstance(trace, list)
         if not legacy:
             require(isinstance(trace, dict) and type(trace.get('version')) is int and trace['version'] == 1,
-                    '지원하지 않는 기록 버전입니다.')
+                    'Unsupported record version.')
             trace = trace.get('runs')
-        require(isinstance(trace, list) and 1 <= len(trace) <= 30, '실행 기록을 확인하세요.')
-        require(all(isinstance(r, dict) and isinstance(r.get('events'), list) for r in trace), '실행 기록을 확인하세요.')
+        require(isinstance(trace, list) and 1 <= len(trace) <= 30, 'Check the run record.')
+        require(all(isinstance(r, dict) and isinstance(r.get('events'), list) for r in trace), 'Check the run record.')
         return self.import_runs(trace, legacy)
 
     def import_runs(self, trace, legacy):
@@ -641,11 +641,11 @@ class History:
                     s = validate(run['scenario'])
                     info = run['summary']
                     mode = info['mode']
-                    require(mode in MODES, '실행 기록을 확인하세요.')
+                    require(mode in MODES, 'Check the run record.')
                     summary = dict(key=secrets.token_hex(8), mode=mode, status='imported',
                                    legacy=legacy or bool(info.get('legacy')),
                                    elapsed=info['elapsed'], repeat=None, faults=[])
-                    require(type(summary['elapsed']) is int and 0 <= summary['elapsed'] < 2**53, '실행 시간을 확인하세요.')
+                    require(type(summary['elapsed']) is int and 0 <= summary['elapsed'] < 2**53, 'Check the run time.')
                     log = self.create(s, summary)
                     last = 0
                     for e in run['events']:
@@ -666,15 +666,15 @@ class History:
                     self.finish(summary | stats, log.measure())
                     keys.append(summary['key'])
             except (TypeError, KeyError, AttributeError, IndexError, OverflowError) as exc:
-                raise ValueError('이벤트 형식이 맞지 않습니다.') from exc
+                raise ValueError('Invalid event format.') from exc
         return keys
 
 
 def validate_event(s, e, last, end, mode):
-    require(isinstance(e, dict) and type(e['t']) is int and last <= e['t'] <= end, '이벤트 시각을 확인하세요.')
+    require(isinstance(e, dict) and type(e['t']) is int and last <= e['t'] <= end, 'Check the event time.')
     nodes = {n['id'] for n in s['nodes']}
-    require(e['node'] in nodes | {''} and e.get('peer') in nodes | {None}, '노드를 확인하세요.')
-    require(e['kind'] in EVENTS, '알 수 없는 이벤트입니다.')
+    require(e['node'] in nodes | {''} and e.get('peer') in nodes | {None}, 'Check the node.')
+    require(e['kind'] in EVENTS, 'Unknown event.')
     ids = {f['id'] for f in flows(s)}
     if 'flow' in e or len(ids) > 1 and ('id' in e or e['kind'] in ('slot','skipped','repeat','repeatStop')):
         require(e.get('flow') in ids, 'Unknown flow')
@@ -689,41 +689,41 @@ def validate_event(s, e, last, end, mode):
                 all(isinstance(slot, dict) and slot.get('flow') in ids | {None} for slot in e['slots']), 'Invalid queue')
     if 'fault' in e:
         f = e['fault'].copy()
-        require(type(f.pop('fid')) is int, '장애 번호를 확인하세요.')
+        require(type(f.pop('fid')) is int, 'Check the fault ID.')
         validate_fault(s, f, timed='at' in f)
     if 'id' in e:
-        require(type(e['id']) is int and 0 < e['id'] < 2**53, '패킷 번호를 확인하세요.')
+        require(type(e['id']) is int and 0 < e['id'] < 2**53, 'Check the packet ID.')
     if 'occurred' in e:
-        require(type(e['occurred']) is int and abs(e['occurred']) < 2**53, '발생 시각을 확인하세요.')
+        require(type(e['occurred']) is int and abs(e['occurred']) < 2**53, 'Check when the event occurred.')
     if e['kind'] in ('slot', 'skipped'):
         require(type(e.get('count')) is int and 1 <= e['count'] <= 20 and type(e.get('at')) is int
-                and 0 <= e['at'] <= end, '발송 계획을 확인하세요.')
+                and 0 <= e['at'] <= end, 'Check the send schedule.')
     if e['kind'] == 'slot':
-        require(e.get('origin') in ('manual', 'repeat', 'schedule', 'interval'), '발송 종류를 확인하세요.')
+        require(e.get('origin') in ('manual', 'repeat', 'schedule', 'interval'), 'Check the send type.')
     if e['kind'] == 'signal':
         require(e.get('peer') in nodes and type(e.get('pauseId')) is int and
-                (e.get('seenAt') is None or type(e['seenAt']) is int), '신호 시각을 확인하세요.')
+                (e.get('seenAt') is None or type(e['seenAt']) is int), 'Check the signal time.')
     if e['kind'] in ('deliver', 'redelivery'):
-        require(type(e['ms']) is int and e['ms'] >= 0, '지연 기록을 확인하세요.')
+        require(type(e['ms']) is int and e['ms'] >= 0, 'Check the delay record.')
     if e['kind'] in ('route', 'deliver', 'table'):
-        require(isinstance(e['path'], list) and all(n in nodes for n in e['path']), '경로를 확인하세요.')
+        require(isinstance(e['path'], list) and all(n in nodes for n in e['path']), 'Check the route.')
     if e['kind'] == 'table':
-        require(isinstance(e['costs'], dict), '경로 근거를 확인하세요.')
+        require(isinstance(e['costs'], dict), 'Check the route evidence.')
         if mode != 'ls' or e.get('shared') is not True or 'database' in e:
             evidence(s, mode, e)
     if e['kind'] == 'pending':
-        require(isinstance(e['peers'], list), 'ACK 대기를 확인하세요.')
+        require(isinstance(e['peers'], list), 'Check the pending ACKs.')
     if e['kind'] == 'drained':
-        require(isinstance(e['remaining'], list), '미완료 기록을 확인하세요.')
+        require(isinstance(e['remaining'], list), 'Check the unfinished packets.')
     if e['kind'] == 'ready':
-        require(isinstance(e.get('seen', []), list), '처리한 ID를 확인하세요.')
+        require(isinstance(e.get('seen', []), list), 'Check the processed IDs.')
     if e['kind'] in ('send', 'dispatch', 'deliver', 'pending', 'receive', 'settled'):
-        require('id' in e, '패킷 번호를 확인하세요.')
+        require('id' in e, 'Check the packet ID.')
     if e['kind'] in ('open', 'close', 'queue', 'unreachable', 'flight', 'tx'):
-        require(e['peer'] in nodes, '이웃을 확인하세요.')
+        require(e['peer'] in nodes, 'Check the neighbor.')
     if e['kind'] in ('fault', 'plan', 'restore', 'applied', 'missed', 'restoring', 'release'):
-        require('fault' in e, '장애를 확인하세요.')
+        require('fault' in e, 'Check the fault.')
     # Renderers interpolate protocol fields into table cells, attributes and inline chart coordinates.
     encoded = json.dumps(e, allow_nan=False)
     require(not any(c in encoded for c in ('<', '>', '&', '\\"', "'")) or e['kind'] == 'error' and
-            set(e) <= {'node', 't', 'kind', 'startup', 'error'}, '이벤트 값을 확인하세요.')
+            set(e) <= {'node', 't', 'kind', 'startup', 'error'}, 'Check the event values.')

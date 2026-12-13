@@ -1,6 +1,6 @@
 {
-  "name": "병목 나눠 쓰기",
-  "description": "두 흐름이 초당 10건씩 보냅니다. 초당 12건을 처리하는 A–B를 확인하세요.",
+  "name": "Shared bottleneck",
+  "description": "Two flows send 10 packets/s each. Watch A–B, which handles 12 packets/s.",
   "scenario": {
     "version": 1, "seed": 42, "duration": null, "timeout": 900, "routing": "dv",
     "flows": [

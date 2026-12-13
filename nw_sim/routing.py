@@ -10,5 +10,5 @@ def evidence(s, mode, table):
     peers = [l['b'] if node == l['a'] else l['a'] for l in s['links'] if node in (l['a'], l['b'])]
     router = ROUTERS[mode]
     if router.evidence not in table:
-        raise ValueError('경로 근거를 확인하세요.')
+        raise ValueError('Check the route evidence.')
     return list(router.rows(table, peers))

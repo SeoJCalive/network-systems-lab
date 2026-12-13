@@ -1,5 +1,4 @@
 """Interactive terminal trace or batch experiment, using the same lab as the web UI."""
-import argparse
 import asyncio
 import json
 import signal
@@ -8,12 +7,14 @@ from pathlib import Path
 
 from nw_sim.history import DEFAULT_DB
 from nw_sim.lab import Lab
+from nw_sim.language import EVENTS, cli_parser, language, localize
 from nw_sim.scenario import MODES, PRESETS, examples, load
 from nw_sim.faults import FAULTS
 from nw_sim.reliability import SCHEMES
+from nw_sim.routing import ROUTERS
 
 
-def command(lab):
+def command(lab, lang):
     line = sys.stdin.readline().strip()
     if not line or line == 'quit':
         for run in lab.runs:
@@ -46,17 +47,17 @@ def command(lab):
                 fault['duration'] = int(values[0])
         run.inject(fault)
     except ValueError as exc:
-        print(exc)
+        print(localize(str(exc), lang))
 
 
-async def viewer(args):
+async def viewer(args, lang):
     lab = Lab(args.database)
     if args.reopen:
         keys = []
         for part in args.reopen:
             keys.extend(lab.history.import_trace(json.loads(part.read_text(encoding='utf-8'))))
         if lab.history.incoming:
-            raise ValueError('마지막 조각까지 선택하세요.')
+            raise ValueError('Select all chunks through the last one.')
         for key in keys:
             print(json.dumps(lab.history.get(key)[1]))
         return 0
@@ -75,16 +76,20 @@ async def viewer(args):
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, lambda: asyncio.create_task(lab.close()))
     if sys.stdin.isatty():
-        print('send [flow [count]] | repeat flow ms | stop flow | ' + ' / '.join(FAULTS) + ' (JSON) | clear A:T | quit')
-        loop.add_reader(sys.stdin, command, lab)
+        hint = 'send [flow [count]] | repeat flow ms | stop flow | {faults} (JSON) | clear A:T | quit'
+        print(localize(hint, lang).format(faults=' / '.join(FAULTS)))
+        loop.add_reader(sys.stdin, command, lab, lang)
     try:
         for run in lab.runs:
             index = 0
             while True:
                 for e in run.events[index:]:
                     if e['kind'] not in ('flight', 'tx', 'reachable', 'table', 'queue', 'pending', 'settled'):
-                        details = ' '.join(f'{k}={v}' for k, v in e.items() if k not in ('t', 'node', 'kind'))
-                        print(f"{run.mode:5} {e['t']/1000:7.3f} {e['node']:10} {e['kind']:12} {details}", flush=True)
+                        mode = localize(ROUTERS[run.mode].label, lang) if lang == 'ko' else run.mode
+                        kind = EVENTS.get(e['kind'], e['kind']) if lang == 'ko' else e['kind']
+                        details = ' '.join(f"{k}={localize(v, lang) if k == 'error' and isinstance(v, str) else v}"
+                                           for k, v in e.items() if k not in ('t', 'node', 'kind'))
+                        print(f"{mode:5} {e['t']/1000:7.3f} {e['node']:10} {kind:12} {details}", flush=True)
                 index = len(run.events)
                 if run.status not in ('starting', 'running', 'draining'):
                     print(json.dumps(run.summary()))
@@ -115,20 +120,24 @@ async def viewer(args):
 
 if __name__ == '__main__':
     catalog = examples()
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--example', choices=catalog)
+    lang = language()
+    parser = cli_parser(lang, description=localize(__doc__, lang),
+                        epilog=localize('Use NSL_LANG=ko for Korean output.', lang))
+    parser.add_argument('--example', choices=catalog,
+                        help='; '.join(f"{key}: {localize(item['name'], lang)} — {localize(item['description'], lang)}"
+                                       for key, item in catalog.items()))
     parser.add_argument('scenario', nargs='?', type=Path)
-    parser.add_argument('--output', type=Path, help='New file for the JSON trace')
+    parser.add_argument('--output', type=Path, help=localize('New file for the JSON trace', lang))
     group = parser.add_mutually_exclusive_group()
     parser.add_argument('--database', type=Path, default=DEFAULT_DB)
     parser.add_argument('--repetitions', type=int, default=1)
-    group.add_argument('--reopen', nargs='+', type=Path, help='Import JSON files in order without workers')
+    group.add_argument('--reopen', nargs='+', type=Path, help=localize('Import JSON files in order without workers', lang))
     group.add_argument('--mode', choices=MODES)
     group.add_argument('--compare', action='store_true')
     parser.add_argument('--reliability', choices=SCHEMES)
     parser.add_argument('--retries', type=int)
     parser.add_argument('--compare-reliability', action='store_true')
     try:
-        sys.exit(asyncio.run(viewer(parser.parse_args())))
+        sys.exit(asyncio.run(viewer(parser.parse_args(), lang)))
     except (OSError, ValueError) as error:
-        parser.error(str(error))
+        parser.error(localize(str(error), lang))

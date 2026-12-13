@@ -61,7 +61,7 @@ def check_pattern(p, end):
 
 def check_scheme(obj):
     value = obj.get('reliability', 'hop')
-    require(isinstance(value, str) and value in SCHEMES, '신뢰성 방식을 확인하세요.')
+    require(isinstance(value, str) and value in SCHEMES, 'Check the reliability mode.')
 
 
 def check_flow(flow):
@@ -70,7 +70,7 @@ def check_flow(flow):
 
 
 def validate(s):
-    require(isinstance(s, dict), '망 설정을 확인하세요.')
+    require(isinstance(s, dict), 'Check the network settings.')
     options = ('remember', 'sends', 'routing', 'flows', 'limitMiB', 'repeats', 'reliability', 'retries')
     if 'retries' in s:
         number(s, 'retries', 0, MAX_RETRIES)
@@ -83,7 +83,7 @@ def validate(s):
         s = dict(s, source=first['source'], sink=first['destination'], interval=s.get('interval', 500))
     fields(s, 'version seed duration interval timeout source sink nodes links faults ' +
            ' '.join(k for k in options if k in s))
-    require(type(s.get('remember', True)) is bool and s.get('routing', 'dv') in MODES, '망 설정을 확인하세요.')
+    require(type(s.get('remember', True)) is bool and s.get('routing', 'dv') in MODES, 'Check the network settings.')
     number(s, 'version', 1, 1)
     number(s, 'seed', 0, 2**31 - 1)
     if s['duration'] is not None:
@@ -125,7 +125,7 @@ def validate(s):
             fid = p.pop('flow')
             require(isinstance(fid, str) and fid in ids and p['type'] == 'repeat', 'Unknown repeat')
             check_pattern(p, end)
-            require(p['at'] >= stops[fid], '반복 시간이 겹칩니다.')
+            require(p['at'] >= stops[fid], 'Repeat intervals overlap.')
             stops[fid] = p['until']
     if 'sends' in s:
         for item in group(s, 'sends', 0, 100000):
@@ -153,7 +153,7 @@ def validate(s):
     active = 0
     for _, change in sorted(bounds):
         active += change
-        require(active <= 100, '동시에 진행할 장애는 100개까지 가능합니다.')
+        require(active <= 100, 'Up to 100 faults can be active at once.')
     return s
 
 
@@ -203,7 +203,7 @@ def examples(directory=PRESETS / 'examples'):
     for file in sorted(directory.glob('*.json')):
         doc = json.loads(file.read_text(encoding='utf-8'))
         require(isinstance(doc, dict) and isinstance(doc.get('name'), str) and doc['name'].strip()
-                and isinstance(doc.get('description', ''), str), '예제 이름을 확인하세요.')
+                and isinstance(doc.get('description', ''), str), 'Check the example name.')
         entries[file.stem] = dict(name=doc['name'], description=doc.get('description', ''),
                                   scenario=validate(doc.get('scenario')))
     return entries

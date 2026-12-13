@@ -8,35 +8,35 @@ from typing import Callable
 class Metric:
     event: str
     label: str
-    unit: str = '건'
+    unit: str = 'packets'
     add: Callable = lambda state, e: 1
     result: Callable = None
     statistic: Callable = median
 
 
 METRICS = {
-    'planned': Metric('slot', '계획', add=lambda s, e: e['count']),
-    'dispatch': Metric('dispatch', '전송 요청'),
-    'send': Metric('send', '실제 전송'),
-    'deliver': Metric('deliver', '중복 제외 도착'),
-    'latency': Metric('deliver', '평균 지연', 'ms', lambda s, e: e['ms'],
+    'planned': Metric('slot', 'Planned', add=lambda s, e: e['count']),
+    'dispatch': Metric('dispatch', 'Send requests'),
+    'send': Metric('send', 'Sent'),
+    'deliver': Metric('deliver', 'Unique arrivals'),
+    'latency': Metric('deliver', 'Mean latency', 'ms', lambda s, e: e['ms'],
                       lambda c: round(c['latency'] / c['deliver'], 1) if c['deliver'] else None),
-    'skipped': Metric('skipped', '계획 누락', add=lambda s, e: e['count']),
-    'retry': Metric('retry', '재전송'),
-    'drop': Metric('drop', '버림'),
-    'overflow': Metric('drop', '대기열 초과', add=lambda s, e: int(e.get('reason') == 'overflow')),
-    'routeChanges': Metric('route', '출발지 경로 변경', add=lambda s, e: int(s['routed'] and e['node'] == s['source'])),
-    'ack': Metric('ack', 'ACK 수신'),
-    'duplicate': Metric('duplicate', '중복 무시'),
-    'exhausted': Metric('exhausted', '재전송 한도 도달'),
-    'control': Metric('control', '경로 알림'),
-    'redelivery': Metric('redelivery', '같은 패킷 다시 전달'),
-    'controlDrops': Metric('drop', '제어 메시지 버림', add=lambda s, e: int('id' not in e)),
-    'unfinished': Metric('drained', '미완료', add=lambda s, e: len(e['remaining'])),
-    'deliveryRate': Metric(None, '최종 도착률', '%'),
-    'throughput': Metric(None, '전송 중 도착', '건/초'),
-    'firstArrival': Metric(None, '실행 시작 → 첫 도착', 'ms'),
-    'recovery': Metric(None, '장애 후 첫 도착까지', 'ms'),  # Computed in the selected fault window.
+    'skipped': Metric('skipped', 'Missed sends', add=lambda s, e: e['count']),
+    'retry': Metric('retry', 'Retries'),
+    'drop': Metric('drop', 'Drops'),
+    'overflow': Metric('drop', 'Queue overflow', add=lambda s, e: int(e.get('reason') == 'overflow')),
+    'routeChanges': Metric('route', 'Source route changes', add=lambda s, e: int(s['routed'] and e['node'] == s['source'])),
+    'ack': Metric('ack', 'ACKs received'),
+    'duplicate': Metric('duplicate', 'Duplicates ignored'),
+    'exhausted': Metric('exhausted', 'Retry limit reached'),
+    'control': Metric('control', 'Route updates'),
+    'redelivery': Metric('redelivery', 'Redeliveries'),
+    'controlDrops': Metric('drop', 'Control messages dropped', add=lambda s, e: int('id' not in e)),
+    'unfinished': Metric('drained', 'Unfinished', add=lambda s, e: len(e['remaining'])),
+    'deliveryRate': Metric(None, 'Final delivery rate', '%'),
+    'throughput': Metric(None, 'Arrivals while sending', 'packets/s'),
+    'firstArrival': Metric(None, 'Run start to first arrival', 'ms'),
+    'recovery': Metric(None, 'Fault to first arrival', 'ms'),  # Computed in the selected fault window.
 }
 BY_EVENT = {}
 for key, metric in METRICS.items():

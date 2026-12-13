@@ -2,9 +2,9 @@ from .protocol import Router
 
 
 class DistanceVector(Router):
-    label = '거리 벡터(DV)'
-    reason = '이웃까지의 비용과 남은 비용의 합이 가장 작은 길'
-    columns = ['이웃', '비용', '이웃의 제안', '합계 (ms)']
+    label = 'Distance vector (DV)'
+    reason = 'Lowest total cost through a neighbor'
+    columns = ['Neighbor', 'Cost', "Neighbor's offer", 'Total (ms)']
     evidence = 'offers'
 
     def compute(self, refresh=()):
@@ -21,15 +21,15 @@ class DistanceVector(Router):
     @staticmethod
     def rows(e, peers):
         if not all(isinstance(o['path'], list) for o in e['offers'].values()):
-            raise ValueError('경로 제안을 확인하세요.')
+            raise ValueError('Check the route offer.')
         for peer in peers:
             offer = e['offers'].get(peer)
-            total, proposal = '—', '미수신'
+            total, proposal = '—', 'Not received'
             if offer:
                 path = offer['path']
-                proposal = '경로 없음'
+                proposal = 'No route'
                 if path:
                     proposal = ' → '.join(path) + f" · {offer['cost']}"
-                    total = ('순환 제외' if e['node'] in path else
-                             str(e['costs'][peer] + offer['cost']) + (' 선택' if e['path'][1:2] == [peer] else ''))
+                    total = ('Loop excluded' if e['node'] in path else
+                             str(e['costs'][peer] + offer['cost']) + (' selected' if e['path'][1:2] == [peer] else ''))
             yield [peer, e['costs'].get(peer, '—'), proposal, total]

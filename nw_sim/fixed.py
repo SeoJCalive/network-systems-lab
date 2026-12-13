@@ -17,9 +17,9 @@ def fixed_paths(s):
 
 class Fixed(Router):
     scope = ('source', 'destination')
-    label = '고정 경로'
-    reason = '주 경로 우선'
-    columns = ['후보', '경로', '사용 여부']
+    label = 'Fixed route'
+    reason = 'Prefer the primary route'
+    columns = ['Option', 'Route', 'Status']
     evidence = 'paths'
 
     def __init__(self, name, s, send, emit):
@@ -44,13 +44,13 @@ class Fixed(Router):
     def rows(e, peers):
         ready = e['ready']
         if not isinstance(ready, list) or not isinstance(e['paths'], list):
-            raise ValueError('고정 경로를 확인하세요.')
+            raise ValueError('Check the fixed route.')
         for i, path in enumerate(e['paths']):
             if not isinstance(path, list):
-                raise ValueError('고정 경로를 확인하세요.')
-            status = ('불가' if not path else '경유 안 함' if e['node'] not in path else
-                      '불가' if i not in ready else '선택' if i == ready[0] else '대기')
-            yield ['예비' if i else '주', ' → '.join(path) or '경로 없음', status]
+                raise ValueError('Check the fixed route.')
+            status = ('Unavailable' if not path else 'Bypasses node' if e['node'] not in path else
+                      'Unavailable' if i not in ready else 'Active' if i == ready[0] else 'Standby')
+            yield ['Backup' if i else 'Primary', ' → '.join(path) or 'No route', status]
 
     def choose(self, trace, avoid=None, destination=None):
         # The trace must be an exact prefix, even where the two routes rejoin.

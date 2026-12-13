@@ -12,7 +12,7 @@ class Fault:
     target: str
     apply: Callable = None
     action: str = ''
-    clear: str = '해제'
+    clear: str = 'Clear'
     parameter: str = ''
     unit: str = ''
     maximum: int = 0
@@ -93,17 +93,17 @@ def block(wire, f, write):
 
 
 FAULTS = {
-    'pause': Fault('일시 정지', 'node', action='suspend', clear='해제 · 재개'),
-    'down': Fault('강제 종료', 'node', action='terminate', clear='해제 · 재시작'),
-    'cut': Fault('연결 끊기', 'link', cut),
-    'latency': Fault('지연 추가', 'link', lambda p, f: p.update(ms=p['ms'] + f['value']),
-                     parameter='추가 지연', unit='ms', maximum=2000),
-    'loss': Fault('손실', 'link', loss, parameter='손실률', unit='%', maximum=100, ack=True),
-    'congestion': Fault('혼잡', 'link', lambda p, f: p.update(service=max(p['service'], f['value'])),
-                        parameter='건당 처리 시간', unit='ms', maximum=2000),
-    'partition': Fault('망 분할', 'group', cut),
-    'jitter': Fault('지연 변동(지터)', 'link', parameter='추가 지연 0~', unit='ms', maximum=2000, transmit=jitter),
-    'reorder': Fault('순서 역전', 'link', parameter='두 프레임 역전율', unit='%', maximum=100, transmit=reorder),
-    'duplicate': Fault('복제', 'link', parameter='복제율', unit='%', maximum=100, transmit=duplicate),
-    'oneway': Fault('단방향 차단', 'link', directional=True, transmit=block),
+    'pause': Fault('Pause', 'node', action='suspend', clear='Clear · Resume'),
+    'down': Fault('Terminate', 'node', action='terminate', clear='Clear · Restart'),
+    'cut': Fault('Cut link', 'link', cut),
+    'latency': Fault('Add delay', 'link', lambda p, f: p.update(ms=p['ms'] + f['value']),
+                     parameter='Extra delay', unit='ms', maximum=2000),
+    'loss': Fault('Loss', 'link', loss, parameter='Loss rate', unit='%', maximum=100, ack=True),
+    'congestion': Fault('Congestion', 'link', lambda p, f: p.update(service=max(p['service'], f['value'])),
+                        parameter='Service time per frame', unit='ms', maximum=2000),
+    'partition': Fault('Partition', 'group', cut),
+    'jitter': Fault('Jitter', 'link', parameter='Extra delay 0–', unit='ms', maximum=2000, transmit=jitter),
+    'reorder': Fault('Reordering', 'link', parameter='Frame pair swap rate', unit='%', maximum=100, transmit=reorder),
+    'duplicate': Fault('Duplication', 'link', parameter='Duplication rate', unit='%', maximum=100, transmit=duplicate),
+    'oneway': Fault('One-way block', 'link', directional=True, transmit=block),
 }

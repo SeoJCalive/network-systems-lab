@@ -240,7 +240,7 @@ class Run:
 
     def send_packets(self, count=1, interval=None, flow=None):
         fid = self.flow_id(flow)
-        require(self.status == 'running' and not self.stop.is_set() and self.source_ready(fid), '출발 노드가 실행 중이 아닙니다.')
+        require(self.status == 'running' and not self.stop.is_set() and self.source_ready(fid), 'The source node is not running.')
         number({'count': count}, 'count', 1, 20)
         now = self.elapsed
         if interval is not None:
@@ -335,14 +335,14 @@ class Run:
             if 'at' not in fault and end is not None and type(f['duration']) is int:
                 f['duration'] = min(f['duration'], end - now)
             validate_fault(self.scenario, f, timed=True)
-            require(f['at'] >= now, '시작 시각이 지났습니다.')
+            require(f['at'] >= now, 'The start time has passed.')
             require(not self.backlog and sum(e['at'] + e['duration'] > now for e in self.scheduled) < 100,
-                    '대기·진행 중인 예약은 100개까지 가능합니다.')
+                    'Up to 100 pending or active faults.')
             self.schedule(f)
             return
         validate_fault(self.scenario, fault)
         target = self.target_key(fault['target'])
-        require(target not in self.manual, '먼저 이 대상의 장애를 해제하세요.')
+        require(target not in self.manual, 'Clear the fault on this target first.')
         self.manual[target] = self.identify(fault)
         self.wake.set()
 
@@ -355,7 +355,7 @@ class Run:
 
     def clear(self, target):
         target = self.target_key(target)
-        require(target in self.manual, '해제할 장애가 없습니다.')
+        require(target in self.manual, 'No fault to clear.')
         self.log('', 'release', fault=self.manual.pop(target))
         self.wake.set()
 
@@ -565,7 +565,7 @@ class Lab:
         self.comparing = False
 
     def start(self, scenario, mode, repetitions=1):
-        require(not self.task or self.task.done(), '실행 중인 망을 먼저 중지하세요.')
+        require(not self.task or self.task.done(), 'Stop the running network first.')
         comparing = mode in ('compare', 'reliability')
         if comparing:
             require(validate(scenario)['duration'] is not None, 'Comparison needs a duration')

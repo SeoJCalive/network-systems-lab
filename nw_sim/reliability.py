@@ -15,8 +15,8 @@ class Reliability:
         return self.hop or (self.end and destination)
 
 
-SCHEMES = {'none': Reliability('재전송 없음'), 'hop': Reliability('구간마다 확인', hop=True),
-           'end': Reliability('목적지에서 확인', end=True)}
+SCHEMES = {'none': Reliability('No retries'), 'hop': Reliability('Hop-by-hop ACK', hop=True),
+           'end': Reliability('End-to-end ACK', end=True)}
 MAX_RETRIES = 10
 
 

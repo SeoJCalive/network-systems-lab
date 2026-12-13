@@ -5,9 +5,9 @@ from .protocol import Router, shortest
 
 class LinkState(Router):
     scope = ()  # one LSDB and one flood per node
-    label = '링크 상태(LS)'
-    reason = '양쪽이 연결을 알린 링크로 최단 경로 계산'
-    columns = ['알린 노드', '이웃과 비용 (ms)']
+    label = 'Link state (LS)'
+    reason = 'Shortest path over links advertised by both ends'
+    columns = ['Advertising node', 'Neighbors and costs (ms)']
     evidence = 'database'
 
     def __init__(self, name, s, send, emit):
@@ -55,4 +55,4 @@ class LinkState(Router):
     @staticmethod
     def rows(e, peers):
         for name, neighbors in e['database'].items():
-            yield [name, ' · '.join(f'{p} {ms}' for p, ms in neighbors.items()) or '없음']
+            yield [name, ' · '.join(f'{p} {ms}' for p, ms in neighbors.items()) or 'None']

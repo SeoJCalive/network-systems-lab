@@ -55,7 +55,7 @@ def conditions(history, key, start=0, end=None):
         planned.append(dict(item, duration=max(1, stop - item['at'])))
     faults = planned or s['faults']
     if end is not None:
-        require(0 <= start < end <= info['elapsed'], '복사할 구간을 확인하세요.')
+        require(0 <= start < end <= info['elapsed'], 'Check the range to copy.')
         cropped = []
         for f in faults:
             a, b = max(f['at'], start), min(f['at'] + f['duration'], end)
@@ -64,7 +64,7 @@ def conditions(history, key, start=0, end=None):
         faults = cropped
         s['duration'] = max(1000, end-start) if end-start <= 3600000 else None
     else:
-        require(not start, '끝 시각을 지정하세요.')
+        require(not start, 'Specify an end time.')
     if 'flows' in s or any(patterns.values()):
         s['flows'] = flows(s)
     s.pop('repeats', None)
@@ -270,10 +270,10 @@ def measure(history, key, anchor, entries, flow=None, full=False):
 
 
 def compare(history, keys, index=0, flow=None, full=False):
-    require(2 <= len(keys) <= 30 and len(set(keys)) == len(keys), '서로 다른 기록을 선택하세요.')
+    require(2 <= len(keys) <= 30 and len(set(keys)) == len(keys), 'Select different records.')
     anchors = [interventions(history, key) for key in keys]
     common = [sig for sig in anchors[0][1] if all(sig in group for _, group in anchors)]
-    require(index == 0 or 0 < index < len(common), '장애를 선택하세요.')
+    require(index == 0 or 0 < index < len(common), 'Select a fault.')
     runs = [measure(history, key, group[common[index]] if common else None, entries, flow, full)
             for key, (entries, group) in zip(keys, anchors)]
     common_ids = [f['id'] for f in flows(runs[0]['scenario'])
