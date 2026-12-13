@@ -244,6 +244,11 @@ export function topology(root, s, clear) {
           const offsets = receipts.get(id) === link.a ? [0,-94] : [-94,0];
           pulse.animate({strokeDashoffset:offsets, opacity:[0,1,1,0]}, 340);
         }
+        if (!frame) {
+          pick.style.setProperty('--delay',`${100*Math.sqrt(link.ms/1000)}%`);
+          pick.style.setProperty('--capacity',`${100*Math.sqrt((link.capacity || 0)/1000)}%`);
+          pick.classList.toggle('bounded',!!link.capacity);
+        }
         text.textContent = `${link.ms} ms${link.capacity ? ' · '+link.capacity+'/초' : ''}`;
         info.textContent = frame ? (open ? 'TCP 연결됨' : 'TCP 미연결') : '';
         pick.setAttribute('aria-label', `${link.a} – ${link.b} · ${text.textContent} ${info.textContent}`);

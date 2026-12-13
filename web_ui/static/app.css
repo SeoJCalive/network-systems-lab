@@ -237,6 +237,17 @@ main:not(.editing) .tools :is(#add,#connect,#layout,#undo,#counts) { display:non
 .graph .pick:focus-visible { outline:2px dashed var(--ink); outline-offset:4px; }
 .link .pick { min-height:30px; border:1px solid var(--keyline); padding:4px 10px; border-radius:7px; font-weight:500; line-height:1.4; gap:3px; background:var(--panel); color:var(--ink); box-shadow:0 1px #989391,0 2px 4px #2e21341a; }
 .link .pick small:empty { display:none; }
+.graph:not(.monitor) .link .pick::after { content:''; height:4px; display:block; border-radius:2px; background:linear-gradient(90deg,var(--signal) var(--delay),#26294320 var(--delay)); }
+.graph:not(.monitor) .link .pick.bounded::after { background:linear-gradient(90deg,var(--signal) var(--delay),#26294320 var(--delay)) left / 46% 100% no-repeat,linear-gradient(90deg,var(--ink) var(--capacity),#26294338 var(--capacity)) right / 46% 100% no-repeat; }
+#edit input[type=number],#value { background:linear-gradient(90deg,var(--signal) var(--amount,0%),#dfdfd9 0) 9px 90% / calc(100% - 18px) 3px no-repeat,var(--control); }
+#value { --signal:var(--amber); }
+.period { display:inline-block; position:relative; width:76px; height:6px; border-radius:3px; background:var(--wash); box-shadow:var(--well); }
+.period::before { content:''; position:absolute; left:var(--at); width:max(3px,var(--span)); height:100%; background:var(--signal); border-radius:2px; }
+#plans div:has([data-remove]) .period::before { background:var(--amber); }
+@media(max-width:900px) {
+  .period { width:35px; }
+  #plans div { gap:7px; font-size:13px; }
+}
 .monitor .link .pick,.dense .link .pick { width:24px; opacity:0; }
 .monitor .link .pick:focus-visible,.monitor .link .pick[aria-pressed=true],.dense .link .pick:focus-visible { opacity:1; width:auto; }
 .link .pick[aria-pressed=true] { background:var(--accent); color:var(--onaccent); border-color:var(--ink); box-shadow:0 1px var(--ink),0 3px 5px #2e213428; }
