@@ -111,7 +111,6 @@ nav.row { gap:15px; }
 #shares .gauge { width:32px; margin-right:8px; }
 #shares [aria-pressed=true] { --meter:var(--accent); }
 .arrival { white-space:nowrap; }
-.arrival .gauge { --meter:#187854; margin-left:9px; vertical-align:.1em; }
 #notice,#validation,#reviewError { padding:9px var(--pad); border-bottom:var(--rule); font-weight:bold; color:var(--amber); box-shadow:inset 3px 0; }
 #notice::before,#validation::before,#reviewError::before { content:'!'; display:inline-block; width:19px; text-align:center; line-height:19px; border-radius:50%; background:var(--accent); color:var(--ink); margin-right:9px; }
 body:has(main[hidden]) .files,body:has(main[hidden]) .launch,body:has(main:not(.editing)) .files,body:has(.observing) #results { display:none; }
@@ -129,12 +128,10 @@ body:has(main[hidden]) nav { margin-right:auto; }
 #examples circle { fill:var(--panel); stroke:var(--ink); }
 #examples circle:first-of-type { fill:var(--accent); }
 .symbol { display:inline-block; width:16px; height:16px; margin-right:6px; vertical-align:-3px; fill:none; stroke:var(--signal); stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; pointer-events:none; }
-#counts .gauge { width:32px; height:5px; margin:0 5px 2px 7px; }
 #pair b { font-size:.85em; padding:2px 6px; border-radius:4px; color:var(--signal); background:#e8ecff; }
 #pair span::before { content:''; display:inline-block; width:1em; height:1em; background:currentColor; mask:url(source.svg) center / contain no-repeat; margin-right:5px; vertical-align:-.16em; }
 #pair span+span::before { mask-image:url(sink.svg); }
 @media(max-width:900px) {
-  #counts .gauge { width:16px; margin-inline:3px; }
   .observing #pair span::before { display:none; }
   .observing #pair b { padding:1px 3px; }
 }
@@ -238,15 +235,7 @@ main:not(.editing) .tools :is(#add,#connect,#layout,#undo,#counts) { display:non
 .graph .pick:focus-visible { outline:2px dashed var(--ink); outline-offset:4px; }
 .link .pick { min-height:30px; border:1px solid var(--keyline); padding:4px 10px; border-radius:7px; font-weight:500; line-height:1.4; gap:3px; background:var(--panel); color:var(--ink); box-shadow:0 1px #989391,0 2px 4px #2e21341a; }
 .link .pick small:empty { display:none; }
-.graph:not(.monitor) .link .pick::after { content:''; height:4px; display:block; border-radius:2px; background:linear-gradient(90deg,var(--signal) var(--delay),#26294320 var(--delay)); }
-.graph:not(.monitor) .link .pick.bounded::after { mask:linear-gradient(black 0 0) left / 46% 100% no-repeat,repeating-linear-gradient(to right,black 0 calc(var(--slot) - 1px),transparent 0 var(--slot)) right / 46% 100% no-repeat; background:linear-gradient(90deg,var(--signal) var(--delay),#26294320 var(--delay)) left / 46% 100% no-repeat,linear-gradient(90deg,var(--ink) var(--capacity),#26294338 var(--capacity)) right / 46% 100% no-repeat; }
-aside input[type=number][max] { background:linear-gradient(90deg,var(--signal) var(--amount,0%),#dfdfd9 0) 9px 90% / calc(100% - 18px) 3px no-repeat,var(--control); }
-#value { --signal:var(--amber); }
-.period { display:inline-block; position:relative; width:76px; height:6px; border-radius:3px; background:var(--wash); box-shadow:var(--well); }
-.period::before { content:''; position:absolute; left:var(--at); width:max(3px,var(--span)); height:100%; background:var(--signal); border-radius:2px; }
-#plans div:has([data-remove]) .period::before { background:var(--amber); }
 @media(max-width:900px) {
-  .period { width:32px; }
   #plans div { gap:7px; font-size:13px; }
 }
 .monitor .link .pick,.dense .link .pick { width:24px; opacity:0; }
@@ -611,7 +600,6 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   #counts { margin-left:0; font-size:13px; }
   .tools:has(#near:not([hidden])) #find { width:105px; }
   .editing .tools #near { padding-inline:6px; }
-  .editing .tools:has(#near:not([hidden])) #counts .gauge { width:12px; }
   #startHere #bottleneck { margin-left:0; }
   #intro { display:none; }
   .files { flex-basis:100%; justify-content:space-between; }
@@ -697,13 +685,6 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
 .paths span { font-size:13px; }
 .paths span::before { content:''; display:inline-block; width:8px; height:8px; border-radius:2px; margin:0 8px 1px 2px; background:var(--wash); box-shadow:0 0 0 1px var(--keyline); transform:rotate(45deg); }
 .paths.changed span::before { background:var(--signal); box-shadow:0 0 0 2px #e8ecff; }
-.maps .gauge,.record .gauge { margin-left:6px; }
-.record .gauge { --meter:#187854; }
-.maps .gauge { width:62px; }
-.load .gauge { display:block; margin:4px auto; }
-@media(max-width:900px) {
-  .maps .gauge,.record .gauge { width:32px; }
-}
 #matched[aria-busy=true] .maps { visibility:hidden; }
 .delta { padding:18px 0; font-size:18px; }
 .allMetrics>summary { font-weight:bold; padding:11px 0; border-top:var(--rule); }
@@ -797,8 +778,6 @@ main.observing,.observing .stage { display:flex; flex-direction:column; }
 #recent button:is([data-kind=applied],[data-kind=pause],[data-kind=drop],[data-kind=exit])::before { border-radius:2px; background:var(--amber); }
 #recent button:last-child::before { box-shadow:0 0 0 3px #e8ecff; background:var(--signal); }
 #instant::before { content:''; display:inline-block; width:1em; height:1em; margin-right:7px; vertical-align:-.13em; background:conic-gradient(var(--signal) var(--turn),#dfdfd9 0); border-radius:50%; mask:radial-gradient(circle,transparent 38%,black 42%); }
-#hopNote .gauge { display:block; margin-top:5px; width:100%; height:4px; }
-#steps small .gauge { display:block; position:absolute; left:10%; width:80%; height:4px; top:100%; }
 #recent button:hover { background:var(--base); text-decoration:underline; text-underline-offset:4px; }
 #eventList .event:hover { background:var(--base); }
 #eventList [data-time],.packet-id { color:var(--signal); }
@@ -857,9 +836,7 @@ main.observing,.observing .stage { display:flex; flex-direction:column; }
   #traceTitle h2 { font-size:17px; }
   #hopNote { left:50% !important; top:auto !important; bottom:0; width:100%; border-radius:0; border:0; border-top:var(--rule); }
   #instant { font-size:12px; }
-  .arrival .gauge { width:27px; margin-left:6px; }
   #steps small { display:block; position:relative; left:auto; top:auto; transform:none; font-size:11px; padding:0; }
   #steps button { grid-template-columns:32px 1fr 1fr 1fr 56px; }
   #steps button:first-child { padding-right:68px; grid-template-columns:32px 1fr 1fr 1fr; }
-  #steps small .gauge { height:3px; margin-top:2px; }
 }

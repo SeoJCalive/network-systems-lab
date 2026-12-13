@@ -40,7 +40,7 @@ export function nodeBrief(view, id, flow) {
   for (const q of n.queues.values()) queued += q.length;
   for (const e of n.pending.values()) if (!view.flow || view.flow === e.flow) waiting++;
   return `<div class="row spread">${flow.id} · ${flow.destination} 방면<strong>${route}</strong></div>${reason}
-    <div class="stats"><span>대기열 ${queued}${gauge(queued,capacity,capacity)}</span>
+    <div class="stats"><span>대기열 ${queued}/${capacity}${gauge(queued,capacity,capacity)}</span>
       <span>ACK 대기 ${waiting}${gauge(waiting,6,6)}</span>
       <span>처리 <b>${n.processed}</b>건</span></div>`;
 }

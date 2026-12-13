@@ -1,4 +1,4 @@
-import { seconds, pathText, faultText, targetText, packetButton, kinds, gauge } from './copy.js';
+import { seconds, pathText, faultText, targetText, packetButton, kinds } from './copy.js';
 
 const $ = (id) => document.getElementById(id);
 const labels = {
@@ -83,13 +83,12 @@ export function journey(trace, index) {
   const stamp = e => e.occurred ?? e.t;
   const current = steps[index];
   $('traceTitle').querySelector('h2').textContent = `패킷 #${trace.id}`;
-  $('traceTitle').querySelector('span').innerHTML = `${trace.flow || ''}　${delivery ? `<span class="arrival">도착 · ${delivery.ms} ms${gauge(delivery.ms,Math.max(1000,delivery.ms))}</span>` : '도착 기록 없음'}`;
+  $('traceTitle').querySelector('span').innerHTML = `${trace.flow || ''}　${delivery ? `<span class="arrival">도착 · ${delivery.ms} ms</span>` : '도착 기록 없음'}`;
   $('previousHop').disabled = index <= 0;
   $('nextHop').disabled = index >= steps.length-1;
   $('retriesNote').textContent = `재전송 ${hops.filter(e => e.kind === 'retry').length}회`;
   const at = e => e.kind === 'send' ? '출발' : e.kind === 'duplicate' ? '중복' : e.node === delivery?.node ? '도착' : '수신';
-  const total = steps.length && stamp(steps[steps.length-1])-stamp(steps[0]);
-  const html = steps.map((e,i) => `<button data-hop="${i}" aria-current="${index===i}"><i>${i}</i><b>${e.node}</b><span>${at(e,i)}</span>${seconds(stamp(e))}초${i && steps[i-1].node === e.peer && stamp(e)>=stamp(steps[i-1]) ? `<small>${stamp(e)-stamp(steps[i-1])} ms${gauge(stamp(e)-stamp(steps[i-1]),total)}</small>` : ''}</button>`).join('');
+  const html = steps.map((e,i) => `<button data-hop="${i}" aria-current="${index===i}"><i>${i}</i><b>${e.node}</b><span>${at(e,i)}</span>${seconds(stamp(e))}초${i && steps[i-1].node === e.peer && stamp(e)>=stamp(steps[i-1]) ? `<small>${stamp(e)-stamp(steps[i-1])} ms</small>` : ''}</button>`).join('');
   const list = $('steps');
   if (list.innerHTML !== html) {
     list.innerHTML = html || '수신한 홉이 없습니다. 전체 사건에서 전송 상태를 확인하세요.';
@@ -106,7 +105,7 @@ export function journey(trace, index) {
   const note = $('hopNote');
   note.style.left = `clamp(130px,${pick.offsetLeft + $('graph').offsetLeft}px,100% - 130px)`;
   note.style.top = `${pick.offsetTop+$('graph').offsetTop + (pick.offsetTop<115 ? 67 : -130)}px`;
-  note.innerHTML = `<b>${index}홉　${current.node} ${at(current,index)}</b>${seconds(stamp(current))}초${steps[index+1] ? `　다음 기록 ${steps[index+1].node}` : ''}${gauge(stamp(current)-stamp(steps[0]),total)}`;
+  note.innerHTML = `<b>${index}홉　${current.node} ${at(current,index)}</b>${seconds(stamp(current))}초${steps[index+1] ? `　다음 기록 ${steps[index+1].node}` : ''}`;
 }
 
 function schedule(entry, clipped) {
