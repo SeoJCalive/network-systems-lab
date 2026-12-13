@@ -343,8 +343,8 @@ td,th { padding:5px; border-block:var(--rule); }
 .plan { top:6px; border-top:2px dashed var(--amber); }
 .actual { top:16px; height:6px; background:var(--amber); }
 #latency { position: relative; margin-top: 18px; height: 94px; border-left: 1px solid; border-bottom: 1px solid; }
-#latency b { top: 15%; right: calc(100% + 20px); }
-#latency span { position: absolute; right: calc(100% + 6px); transform: translateY(-50%); }
+#latency b { top:16%; right:calc(100% + 10px); }
+#latency span { position:absolute; right:calc(100% + 6px); transform:translateY(-50%); white-space:nowrap; }
 #latency span:nth-of-type(2), #latency::after { top: 50%; }
 #latency span:nth-of-type(3) { top: 100%; }
 #latency::after { content: ''; position: absolute; left: 0; width: 100%; border-top: 1px dotted #aaa; z-index: -1; }
@@ -518,7 +518,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   #ticks span:nth-child(even) { display:none; }
   #plot { margin-left:66px; }
   #plot b { font-size:10px; }
-  #latency b { top:-22px; }
+  #latency b { top:17%; }
 }
 @media(max-width:900px) {
   body:has(main.observing:not([hidden])) .navigation { position:absolute; right:var(--pad); top:63px; z-index:2; }
@@ -533,6 +533,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   body:has(#comparison:not([hidden])):has(#review:not([hidden])) header { display:none; }
   .surface .dense .node small { font-size:11px; top:calc(100% + 2px); bottom:auto; }
   .surface .dense .upper.node small { top:auto; bottom:calc(100% + 2px); }
+  .surface .dense .node small { line-height:1.1; }
   .observing .tools { padding-right:112px; gap:4px; }
   .observing .tools button,.observing .tools select { font-size:12px; padding-inline:5px; }
   .observing .tools #find { width:88px; padding-right:21px; }
@@ -639,6 +640,8 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   .mini .graph { inset:0 2%; }
   .paths,.paths b,.paths span,.maps .row { font-size:12px; min-height:0; padding-block:2px; }
   .delta { font-size:14px; padding-block:7px; }
+  .delta strong { text-wrap:balance; }
+  #comparison .actions { column-gap:10px; }
   #content :is(td,th) { padding:5px 3px; font-size:12px; }
   #content .chart { margin:28px 12px; }
   #content .chart span { right:auto; top:-24px; }
@@ -660,7 +663,11 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
 #marks i { position:absolute; top:50%; height:9px; width:9px; border-radius:50%; background:var(--signal); transform:translate(-50%,-50%); box-shadow:0 0 0 2px var(--base); }
 #marks [data-kind=send] { background:var(--panel); border:2px solid var(--signal); }
 #marks [data-kind=route] { background:var(--muted); border-radius:1px; transform:translate(-50%,-50%) rotate(45deg); }
+#marks [data-kind=drop]::after { content:''; position:absolute; width:13px; height:2px; background:var(--alarm); top:7px; left:-4px; }
+#marks [data-kind=pause] { box-shadow:inset 2px 0 var(--amber),inset -2px 0 var(--amber),0 0 0 2px var(--base); }
 #marks :is([data-kind=applied],[data-kind=exit],[data-kind=pause],[data-kind=drop]) { background:var(--amber); width:5px; height:16px; border-radius:1px; }
+#marks i[data-kind=pause] { width:7px; background:var(--base); }
+#marks i[data-kind=exit] { background:var(--alarm); height:10px; width:10px; }
 #marks [data-kind=restore] { background:var(--panel); border:2px solid var(--amber); border-radius:1px; }
 #scale { display:flex; justify-content:space-between; font-size:12px; color:var(--muted); }
 #instant,#relative { display:inline-block; min-width:5.7em; text-align:center; padding:3px 7px; border-radius:5px; background:var(--panel); box-shadow:var(--well); border:var(--rule); }
@@ -716,6 +723,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   #journey h2 { font-size:15px; }
   #steps { display:block; max-height:220px; }
   #steps button { width:100%; grid-template-columns:32px 1fr 1fr 1fr; min-height:41px; border-bottom:var(--rule); border-radius:0; }
+  #journey .row { gap:6px; }
   #steps i { width:26px; height:26px; line-height:22px; }
   #steps button[aria-current=true] { background:var(--base); }
   #steps span { display:block; }
