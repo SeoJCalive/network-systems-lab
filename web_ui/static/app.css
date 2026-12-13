@@ -133,7 +133,7 @@ body:has(main[hidden]) nav { margin-right:auto; }
 #pair span::before { content:''; display:inline-block; width:1em; height:1em; background:currentColor; mask:url(source.svg) center / contain no-repeat; margin-right:5px; vertical-align:-.16em; }
 #pair span+span::before { mask-image:url(sink.svg); }
 @media(max-width:900px) {
-  #counts .gauge { width:19px; margin-inline:4px; }
+  #counts .gauge { width:16px; margin-inline:3px; }
   .observing #pair span::before { display:none; }
   .observing #pair b { padding:1px 3px; }
 }
@@ -427,6 +427,7 @@ td,th { padding:7px 6px; border-block:var(--rule); }
 #plans button,#review button,#review select { min-height:32px; padding-block:4px; }
 #plans button,#review button { padding-inline:10px; }
 #review .pick { padding:0; }
+#review .mini .pick { min-height:0; }
 #plane { flex-wrap: wrap; }
 #trials { width: 430px; }
 #trials > * + * { margin-top: 18px; }
@@ -527,7 +528,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   #run,#return { min-width:68px; }
   #status { margin-inline:0 5px; font-size:13px; }
   #plan .row { gap:6px; }
-  #plan #sendAt { width:85px; }
+  #plan #sendAt { width:91px; }
   #plan label { gap:7px; }
   #plan h2 { margin-right:2px; }
   .tools { gap:8px; padding-block:7px; }
@@ -536,7 +537,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   .surface { height:auto !important; flex-direction:column; }
   .canvas { flex:none; height:clamp(270px,39dvh,430px); }
   .graph { inset:0 0 48px; --dot:6px; --arrow:.7; --label-gap:8px; }
-  .graph.dense,.mini .graph { --dot:5px; --arrow:.6; --label-gap:5px; }
+  .graph.dense,.mini .graph { --dot:5px; --arrow:.6; --label-gap:6px; }
   .node.running::after { box-shadow:0 0 0 1.5px var(--field); }
   .terminal:not(.upper) small { margin-top:3px; }
   .viewport { bottom:8px; }
@@ -596,20 +597,28 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   body:has(main[hidden]) header { min-height:0; }
   body:has(#comparison:not([hidden])):has(#review:not([hidden])) header { display:none; }
   .surface .dense .node small { font-size:11px; line-height:1.1; box-shadow:0 0 0 2px var(--field); }
-  .observing .tools { padding-right:104px; gap:8px; }
+  .observing .tools { padding-right:114px; gap:8px; }
   .observing .tools button,.observing .tools select { font-size:12px; padding-inline:9px; }
-  .observing .tools #find { width:112px; padding-right:23px; }
+  .observing .tools #find { width:110px; padding-right:23px; }
   .observing #near { font-size:0; }
   .observing #near::after { content:'주변만'; font-size:12px; }
   .observing .canvas { height:clamp(230px,32dvh,380px); }
   .observing.tracing .canvas { height:clamp(290px,39dvh,430px); }
   #networkName { font-size:14px; }
-  #counts { margin-left:0; }
+  #counts { margin-left:0; font-size:13px; }
+  .tools:has(#near:not([hidden])) #find { width:105px; }
+  .editing .tools #near { padding-inline:6px; }
+  .editing .tools:has(#near:not([hidden])) #counts .gauge { width:12px; }
   #startHere #bottleneck { margin-left:0; }
   #intro { display:none; }
   .files { flex-basis:100%; justify-content:space-between; }
   #logPanel #plot { margin-left:78px; }
   .observing .sender { justify-content:space-between; width:100%; }
+  #shares { gap:6px; font-size:12px; }
+  #shares button { padding-inline:6px; font-size:12px; }
+  #shares .gauge { width:16px; margin-right:5px; }
+  #scopeBar { max-width:100%; }
+  #scopeBar select { min-width:0; }
   .observing #configure { padding-inline:5px; }
   .observing #pair { font-size:13px; }
   .graph .link .pick[aria-pressed=true] { width:auto; }
@@ -655,6 +664,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
 .maps h2 .symbol { width:1em; height:1em; }
 #trialOrder { line-height:1.9; }
 #comparison .actions label { font-size:14px; }
+#comparison .maps h2 { font-size:18px; }
 #comparison .actions select { max-width:min(34vw,390px); }
 .together { padding:16px 0; gap:32px; font-size:17px; }
 .together label { flex:1; min-width:180px; font-size:13px; }
@@ -703,25 +713,27 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   .together { gap:5px; padding:6px 0; justify-content:space-between; }
   .together label { order:3; flex-basis:100%; }
   .maps { grid-template-columns:1fr; }
-  .maps section { padding:9px var(--pad); }
+  .maps section { padding:7px var(--pad); }
   .maps section + section { border:0; border-top:var(--rule); }
-  .maps h2,#anchor { font-size:15px; }
+  #comparison .maps h2,#anchor { font-size:15px; }
   .maps h2::before { width:10px; height:10px; }
-  .maps .paths { margin-bottom:6px; padding-block:7px; gap:5px 10px; }
+  .maps .paths { margin-bottom:6px; padding-block:6px; gap:4px 8px; }
   #comparison .actions label { font-size:12px; }
   #comparison .actions select { max-width:63vw; }
   .mini { height:154px; margin-block:0; }
   #content .mini .node .pick { width:21px; height:21px; min-height:0; padding:0; }
   #content .mini .terminal .pick { height:17px; }
-  .mini .node small { font-size:11px; }
-  .mini .graph { inset:8px 2%; }
+  .mini .node small { font-size:11px; box-shadow:0 0 0 2px var(--field); }
+  .mini .graph { inset:0 2%; --label-gap:6px; }
   .paths,.paths b,.paths span,.maps .row { font-size:12px; min-height:0; padding-block:2px; }
   .delta { font-size:14px; padding-block:7px; }
   .delta strong { text-wrap:balance; }
   #comparison .actions { column-gap:10px; }
   #content :is(td,th) { padding:7px 5px; font-size:12px; }
   #content .chart { margin:28px 6px 34px; }
+  #content .chart small { font-size:10px; }
   .chart small:first-of-type { transform:none; }
+  .chart small:not(:first-of-type,:last-of-type) { top:calc(100% + 19px); }
   .chart small:last-of-type { transform:translateX(-100%); }
   #content .chart span { right:auto; top:-24px; left:0; }
 }
@@ -734,9 +746,14 @@ main.observing,.observing .stage { display:flex; flex-direction:column; }
 @media(min-width:901px) {
   .observing .surface { max-height:850px; }
   .observing.tracing .graph { top:62px; }
+  .observing.tracing .surface { height:clamp(435px,calc(100dvh - 405px),850px); }
 }
 @media(max-width:900px) {
-  .observing .canvas { max-height:52dvh; }
+  .observing .canvas { max-height:60dvh; }
+  .observing:not(.tracing) .surface:has(aside:not([hidden])) .canvas { height:clamp(234px,29dvh,380px); }
+  .editing .canvas:has(.dense) { height:46dvh; }
+  .observing .tools #near { margin-right:2px; }
+  .observing #networkName { font-size:13px; }
   .observing #history #seek { padding-block:7px; }
 }
 #seek,#summaryLine,#journey,#logPanel { padding:16px var(--pad); border-bottom:var(--rule); }
@@ -771,7 +788,7 @@ main.observing,.observing .stage { display:flex; flex-direction:column; }
 #recent button:is([data-kind=applied],[data-kind=pause],[data-kind=drop],[data-kind=exit])::before { border-radius:2px; background:var(--amber); }
 #recent button:last-child::before { box-shadow:0 0 0 3px #e8ecff; background:var(--signal); }
 #instant::before { content:''; display:inline-block; width:1em; height:1em; margin-right:7px; vertical-align:-.13em; background:conic-gradient(var(--signal) var(--turn),#dfdfd9 0); border-radius:50%; mask:radial-gradient(circle,transparent 38%,black 42%); }
-#hopNote .gauge { display:block; margin-top:7px; width:100%; height:4px; }
+#hopNote .gauge { display:block; margin-top:5px; width:100%; height:4px; }
 #steps small .gauge { display:block; position:absolute; left:10%; width:80%; height:4px; top:100%; }
 #recent button:hover { background:var(--base); text-decoration:underline; text-underline-offset:4px; }
 #eventList .event:hover { background:var(--base); }
@@ -801,9 +818,9 @@ main.observing,.observing .stage { display:flex; flex-direction:column; }
 #steps button[aria-current=true]:last-child::before { background:var(--signal); }
 #steps button:first-child::before { left:50%; }
 #steps button:last-child::before { right:50%; }
-#steps i { width:32px; height:32px; line-height:28px; font-style:normal; font-weight:700; border-radius:50%; border:2px solid var(--keyline); background:var(--panel); position:relative; box-shadow:inset 0 -3px #22264017,0 1px var(--keyline); }
-#steps button:has(~ [aria-current=true]) i { background:var(--signal); border-color:var(--ink); color:white; }
-#steps [aria-current=true] i { background:var(--accent); color:var(--onaccent); border-color:var(--ink); outline:1.5px solid var(--signal); outline-offset:2px; }
+#steps button>i { width:32px; height:32px; line-height:28px; font-style:normal; font-weight:700; border-radius:50%; border:2px solid var(--keyline); background:var(--panel); position:relative; box-shadow:inset 0 -3px #22264017,0 1px var(--keyline); }
+#steps button:has(~ [aria-current=true])>i { background:var(--signal); border-color:var(--ink); color:white; }
+#steps [aria-current=true]>i { background:var(--accent); color:var(--onaccent); border-color:var(--ink); outline:1.5px solid var(--signal); outline-offset:2px; }
 #steps button[aria-current=true] { font-weight:bold; color:var(--ink); }
 #steps b { margin-top:5px; font-size:16px; color:var(--ink); }
 #steps small { position:absolute; left:0; transform:translateX(-50%); top:10px; background:var(--panel); padding:1px 6px; font-weight:500; }
@@ -819,13 +836,13 @@ main.observing,.observing .stage { display:flex; flex-direction:column; }
   #scale span:nth-child(even) { display:none; }
   #journey h2 { font-size:15px; }
   #steps { display:block; max-height:220px; }
-  #steps button { width:100%; grid-template-columns:32px 1fr 1fr 1fr; min-height:43px; border-bottom:var(--rule); border-radius:0; }
+  #steps button { width:100%; min-height:43px; border-bottom:var(--rule); border-radius:0; }
   #journey .row { gap:6px; }
-  #steps i { width:26px; height:26px; line-height:22px; }
+  #steps button>i { width:26px; height:26px; line-height:22px; }
   #steps button[aria-current=true] { background:var(--base); }
   #steps b { margin:0; }
   #steps span { display:block; }
-  #steps button::before,#steps small,.tracing .viewport { display:none; }
+  #steps button::before,.tracing .viewport { display:none; }
   .tracing .graph { inset:56px 0 86px; }
   #traceTitle { gap:10px; font-size:13px; }
   #traceTitle h2 { font-size:17px; }
@@ -835,5 +852,5 @@ main.observing,.observing .stage { display:flex; flex-direction:column; }
   #steps small { display:block; position:relative; left:auto; top:auto; transform:none; font-size:11px; padding:0; }
   #steps button { grid-template-columns:32px 1fr 1fr 1fr 56px; }
   #steps button:first-child { padding-right:68px; grid-template-columns:32px 1fr 1fr 1fr; }
-  #steps small .gauge { height:3px; }
+  #steps small .gauge { height:3px; margin-top:2px; }
 }

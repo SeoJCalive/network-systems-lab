@@ -88,7 +88,7 @@ export function journey(trace, index) {
   $('nextHop').disabled = index >= steps.length-1;
   $('retriesNote').textContent = `재전송 ${hops.filter(e => e.kind === 'retry').length}회`;
   const at = e => e.kind === 'send' ? '출발' : e.kind === 'duplicate' ? '중복' : e.node === delivery?.node ? '도착' : '수신';
-  const total = steps.length && stamp(steps.at(-1))-stamp(steps[0]);
+  const total = steps.length && stamp(steps[steps.length-1])-stamp(steps[0]);
   const html = steps.map((e,i) => `<button data-hop="${i}" aria-current="${index===i}"><i>${i}</i><b>${e.node}</b><span>${at(e,i)}</span>${seconds(stamp(e))}초${i && steps[i-1].node === e.peer && stamp(e)>=stamp(steps[i-1]) ? `<small>${stamp(e)-stamp(steps[i-1])} ms${gauge(stamp(e)-stamp(steps[i-1]),total)}</small>` : ''}</button>`).join('');
   const list = $('steps');
   if (list.innerHTML !== html) {
