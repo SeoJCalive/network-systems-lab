@@ -1,5 +1,6 @@
 """Run with python3 tests/guard.py python3 tests/workspace_ui.py (Playwright Chromium)."""
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -28,6 +29,7 @@ def prepare_locales(root):
     # Only the isolated server sees these files. Exercise the real engine and UI together.
     for folder in ('web_ui', 'nw_sim', 'scenarios'):
         shutil.copytree(folder, root / folder, ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copy('desktop.py', root)
     static = root / 'web_ui/static'
     registry = static / 'languages.json'
     codes = json.loads(registry.read_bytes())
@@ -406,8 +408,15 @@ if __name__ == '__main__':
         browser = playwright.chromium.launch(headless=True, args=['--disable-gpu', '--disable-dev-shm-usage'])
         try:
             for lang in codes:
-                server = subprocess.Popen([sys.executable, '-m', 'web_ui.server', '--web-port', '0', '--database',
-                                           str(root / f'ui-{lang}.sqlite3')], cwd=root, stdout=subprocess.PIPE, text=True)
+                # Windows terminate() bypasses the renderer shutdown. Use the desktop's
+                # input pipe there so all children exit before removing the workspace.
+                if os.name == 'nt':
+                    command = ['desktop.py', '--headless']
+                else:
+                    command = ['-m', 'web_ui.server', '--web-port', '0', '--database', str(root / f'{lang}.sqlite3')]
+                server = subprocess.Popen([sys.executable, *command], cwd=root, stdin=subprocess.PIPE,
+                                          env=dict(os.environ, LOCALAPPDATA=str(root / lang)),
+                                          stdout=subprocess.PIPE, text=True)
                 page = browser.new_page(viewport=dict(width=1360, height=880), locale='ko-KR')
                 try:
                     data = json.loads((root / f'web_ui/static/{lang}.json').read_bytes())
@@ -417,8 +426,10 @@ if __name__ == '__main__':
                     raise
                 finally:
                     page.close()
-                    server.terminate()
-                    server.wait(timeout=8)
+                    if os.name != 'nt':
+                        server.terminate()
+                    server.communicate(timeout=15)
+                    assert server.returncode == 0, server.returncode
         finally:
             browser.close()
     assert not failures, '\n'.join(failures)
