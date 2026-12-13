@@ -218,11 +218,11 @@ export function topology(root, s, clear) {
           const count = (a,b) => frame.nodes.get(a).queues.get(b)?.length || 0;
           const slots = link.slots || 4;
           const depth = Math.max(count(link.a,link.b), count(link.b,link.a));
-          const meter = gauge(depth,slots,slots);
+          box.classList.toggle('full',depth >= slots);
           if (box.dataset.depth !== String(depth)) {
             box.dataset.depth = depth;
             box.querySelector('.gauge')?.remove();
-            box.insertAdjacentHTML('beforeend',meter);
+            box.insertAdjacentHTML('beforeend',gauge(depth,slots,slots));
           }
         } else if (box.dataset.depth != null) {
           box.querySelector('.gauge')?.remove();
@@ -248,6 +248,7 @@ export function topology(root, s, clear) {
           pick.style.setProperty('--delay',`${100*Math.sqrt(link.ms/1000)}%`);
           pick.style.setProperty('--capacity',`${100*Math.sqrt((link.capacity || 0)/1000)}%`);
           pick.classList.toggle('bounded',!!link.capacity);
+          pick.style.setProperty('--slot',`${100/Math.min(12,link.slots || 4)}%`);
         }
         text.textContent = `${link.ms} ms${link.capacity ? ' · '+link.capacity+'/초' : ''}`;
         info.textContent = frame ? (open ? 'TCP 연결됨' : 'TCP 미연결') : '';

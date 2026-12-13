@@ -757,7 +757,7 @@ function render() {
     invalid ||= faultError;
   }
   $('validation').textContent = invalid;
-  if (!panel.hidden) {
+  if (!panel.hidden && (!frozen || applying)) {
     for (const input of panel.querySelectorAll('input[type=number][max]')) {
       const ratio = input.valueAsNumber / Number(input.max);
       input.style.setProperty('--amount', `${input.validity.valid && ratio ? 100*Math.sqrt(ratio) : 0}%`);
@@ -820,7 +820,7 @@ function lastPlan() {
   return end;
 }
 function plans() {
-  const end = Math.max(1, s.duration || lastPlan());
+  const end = Math.max(1, s.duration || 0, lastPlan());
   const strip = (at, until = at) => `<i aria-hidden="true" class="period" style="--at:${100*at/end}%;--span:${100*(until-at)/end}%"></i>`;
   const items = s.faults.map((f, i) => `<div>${strip(f.at,f.at+f.duration)}${seconds(f.at)}–${seconds(f.at + f.duration)}초
     <b>${targetText(f.target)} · ${faultText(f)}</b><button data-remove="${i}">삭제</button></div>`);

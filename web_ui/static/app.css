@@ -238,14 +238,14 @@ main:not(.editing) .tools :is(#add,#connect,#layout,#undo,#counts) { display:non
 .link .pick { min-height:30px; border:1px solid var(--keyline); padding:4px 10px; border-radius:7px; font-weight:500; line-height:1.4; gap:3px; background:var(--panel); color:var(--ink); box-shadow:0 1px #989391,0 2px 4px #2e21341a; }
 .link .pick small:empty { display:none; }
 .graph:not(.monitor) .link .pick::after { content:''; height:4px; display:block; border-radius:2px; background:linear-gradient(90deg,var(--signal) var(--delay),#26294320 var(--delay)); }
-.graph:not(.monitor) .link .pick.bounded::after { background:linear-gradient(90deg,var(--signal) var(--delay),#26294320 var(--delay)) left / 46% 100% no-repeat,linear-gradient(90deg,var(--ink) var(--capacity),#26294338 var(--capacity)) right / 46% 100% no-repeat; }
+.graph:not(.monitor) .link .pick.bounded::after { mask:linear-gradient(black 0 0) left / 46% 100% no-repeat,repeating-linear-gradient(to right,black 0 calc(var(--slot) - 1px),transparent 0 var(--slot)) right / 46% 100% no-repeat; background:linear-gradient(90deg,var(--signal) var(--delay),#26294320 var(--delay)) left / 46% 100% no-repeat,linear-gradient(90deg,var(--ink) var(--capacity),#26294338 var(--capacity)) right / 46% 100% no-repeat; }
 #edit input[type=number],#value { background:linear-gradient(90deg,var(--signal) var(--amount,0%),#dfdfd9 0) 9px 90% / calc(100% - 18px) 3px no-repeat,var(--control); }
 #value { --signal:var(--amber); }
 .period { display:inline-block; position:relative; width:76px; height:6px; border-radius:3px; background:var(--wash); box-shadow:var(--well); }
 .period::before { content:''; position:absolute; left:var(--at); width:max(3px,var(--span)); height:100%; background:var(--signal); border-radius:2px; }
 #plans div:has([data-remove]) .period::before { background:var(--amber); }
 @media(max-width:900px) {
-  .period { width:35px; }
+  .period { width:32px; }
   #plans div { gap:7px; font-size:13px; }
 }
 .monitor .link .pick,.dense .link .pick { width:24px; opacity:0; }
@@ -253,7 +253,7 @@ main:not(.editing) .tools :is(#add,#connect,#layout,#undo,#counts) { display:non
 .link .pick[aria-pressed=true] { background:var(--accent); color:var(--onaccent); border-color:var(--ink); box-shadow:0 1px var(--ink),0 3px 5px #2e213428; }
 .link .pick[aria-pressed=true] small { color:inherit; }
 .link>.gauge { position:absolute; left:50%; top:calc(100% + 4px); transform:translateX(-50%); width:38px; height:8px; outline:2px solid var(--field); }
-.link>.gauge[style*="--fill:100%"] { --meter:var(--alarm); }
+.link.full>.gauge { --meter:var(--alarm); }
 .dense .link>.gauge,.mini .link>.gauge { display:none; }
 .fault { display:flex; gap:8px; align-items:center; white-space:nowrap; font-size:14px; font-weight:bold; color:var(--amber); background:var(--field); position:absolute; left:calc(100% + 16px); bottom:calc(100% - 4px); }
 .killed .fault,.link[data-fault=cut] .fault { color:var(--alarm); }
@@ -599,7 +599,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   .surface .dense .node small { font-size:11px; line-height:1.1; box-shadow:0 0 0 2px var(--field); }
   .observing .tools { padding-right:114px; gap:8px; }
   .observing .tools button,.observing .tools select { font-size:12px; padding-inline:9px; }
-  .observing .tools #find { width:110px; padding-right:23px; }
+  .observing .tools #find { width:105px; padding-right:23px; }
   .observing #near { font-size:0; }
   .observing #near::after { content:'주변만'; font-size:12px; }
   .observing .canvas { height:clamp(230px,32dvh,380px); }
@@ -623,6 +623,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   .observing #pair { font-size:13px; }
   .graph .link .pick[aria-pressed=true] { width:auto; }
   .graph .link .pick[aria-pressed=true] small { display:none; }
+  .graph .link .pick { padding-inline:5px; }
 }
 #manage { padding-block:8px; }
 #manage summary { width:fit-content; margin-left:auto; }
@@ -720,7 +721,7 @@ details[open]>summary::before { transform:rotate(135deg); vertical-align:.19em; 
   .maps .paths { margin-bottom:6px; padding-block:6px; gap:4px 8px; }
   #comparison .actions label { font-size:12px; }
   #comparison .actions select { max-width:63vw; }
-  .mini { height:154px; margin-block:0; }
+  .mini { height:174px; margin-block:0; }
   #content .mini .node .pick { width:21px; height:21px; min-height:0; padding:0; }
   #content .mini .terminal .pick { height:17px; }
   .mini .node small { font-size:11px; box-shadow:0 0 0 2px var(--field); }
@@ -750,10 +751,13 @@ main.observing,.observing .stage { display:flex; flex-direction:column; }
 }
 @media(max-width:900px) {
   .observing .canvas { max-height:60dvh; }
-  .observing:not(.tracing) .surface:has(aside:not([hidden])) .canvas { height:clamp(234px,29dvh,380px); }
+  .observing:not(.tracing) .surface:has(aside:not([hidden])) .canvas { height:clamp(234px,28.5dvh,380px); }
   .editing .canvas:has(.dense) { height:46dvh; }
+  .editing .canvas:not(:has(.dense)) { min-height:40dvh; }
   .observing .tools #near { margin-right:2px; }
+  .observing .graph:not(.dense) { --label-gap:9px; }
   .observing #networkName { font-size:13px; }
+  body:has(main.observing:not([hidden])) #status { margin-right:4px; }
   .observing #history #seek { padding-block:7px; }
 }
 #seek,#summaryLine,#journey,#logPanel { padding:16px var(--pad); border-bottom:var(--rule); }
