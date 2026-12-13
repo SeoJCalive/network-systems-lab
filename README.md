@@ -24,13 +24,38 @@ Pause `R1` → reroute via `R1B` → trace packet `#1`
 
 ## Quick Start
 
-**Linux · Python 3.10+** — Standard library only. No third-party packages or build step required.
+**Windows 10/11 x64 · Desktop** — No Python installation needed.
+
+1. Download `NetworkSystemsLab-windows-x64.zip` from the [release assets](https://github.com/SeoJCalive/network-systems-lab/releases) when available. Extract the entire folder.
+2. Keep `_internal` next to `NetworkSystemsLab.exe` and double-click the EXE. The window needs the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) and .NET Framework 4.6.2 or later.
+3. Choose **Examples**, then **Run**. Closing the window stops the local server and its nodes.
+
+The EXE is unsigned. Microsoft Defender SmartScreen or antivirus software may warn or block it. Verify the source before running; don't disable protection.
+
+**Linux or Windows · Browser** — Python 3.10+ standard library only. Use `python` or `py -3` if your Windows installation has no `python3` command.
 
 ```bash
 python3 -m web_ui.server --web-port 8080
 ```
 
 Open `http://127.0.0.1:8080` in your browser. Edit the links between the three starter nodes (`S`, `A`, `T`) and click **Run**, or load a built-in topology from the Examples menu at the top.
+
+Both modes use the same workspace. **Save** writes the topology, flows and fault schedule to an editable `.network.json` experiment. Use **Open** to load it. Export a trace from **Records** instead to replay what actually happened.
+
+<details>
+<summary>Build the Windows ZIP from source</summary>
+
+Run in the repository root with 64-bit Python 3.14 on Windows:
+
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-windows.txt
+.\.venv\Scripts\python.exe build_windows.py
+```
+
+The archive is `dist/NetworkSystemsLab-windows-x64.zip`. The browser and CLI do not need these packages.
+
+</details>
 
 ## How It Runs
 
@@ -41,7 +66,9 @@ Clicking **Run** spawns a separate Python process with its own TCP port for each
   <img width="100%" src="docs/assets/architecture.png" alt="The web UI and CLI share the same controller, which manages per-node worker processes and stores run history in SQLite. Nodes S, A, and T communicate over 127.0.0.1 TCP sockets.">
 </picture>
 
-While a network is running, you can inject faults immediately or on a schedule: pause and resume nodes (`SIGSTOP`/`SIGCONT`), kill and restart them (`SIGKILL`), cut links, partition the network, or introduce latency, packet loss, and congestion.
+Pause suspends the entire node process (`NtSuspendProcess`/`NtResumeProcess` on Windows, `SIGSTOP`/`SIGCONT` on Linux). You can also kill and restart nodes, cut links, partition the network, or introduce latency, packet loss, and congestion, immediately or on a schedule.
+
+Run history is shared across launch modes in `network-systems-lab/history.sqlite3` under `%LOCALAPPDATA%` on Windows or `$XDG_DATA_HOME` (default `~/.local/share`) on Linux.
 
 ## Inside the Sandbox
 
@@ -140,7 +167,7 @@ node --test tests/test_trace.mjs
 <details>
 <summary>Environment and scope</summary>
 
-This is a local lab tool running on `127.0.0.1` on a single Linux host. Because it uses real OS scheduling and loopback TCP timing, measured latencies and switchover times can vary slightly between identical runs.
+This is a local lab tool running on `127.0.0.1` on a single computer. Because it uses real OS scheduling and loopback TCP timing, measured latencies and switchover times can vary between identical runs.
 
 Link latency, packet loss, congestion, and capacity limits are applied at the application message layer rather than via kernel packet manipulation. Multi-host setups, production IP routers, full RIP/OSPF implementations, and exactly-once delivery guarantees are out of scope.
 
