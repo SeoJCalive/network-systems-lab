@@ -24,7 +24,12 @@ LOCAL = '127.0.0.1'
 
 
 def start_worker(name, listener, peer):
-    cmd = [sys.executable, '--worker'] if getattr(sys, 'frozen', False) else [sys.executable, '-m', 'nw_sim.worker']
+    if getattr(sys, 'frozen', False):
+        cmd = [sys.executable, '--worker']
+    else:
+        # A Windows venv launcher owns a different PID from the worker receiving the sockets.
+        python = sys._base_executable if os.name == 'nt' and sys.prefix != sys.base_prefix else sys.executable
+        cmd = [python, '-m', 'nw_sim.worker']
     cmd.append(name)
     if os.name != 'nt':
         fds = (listener.fileno(), peer.fileno())
