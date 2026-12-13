@@ -267,13 +267,13 @@ function select(id, settings = false) {
 function validation() {
   if (!$('timeout').validity.valid) return 'ACK 대기: 50~20,000 ms';
   if (!s.duration && !$('limitMiB').validity.valid) return '기록 한도: 1~16,384 MiB';
-  if (!$('retries').validity.valid) return `재전송: 0~${catalog.maxRetries}회`;
+  if (!$('retries').validity.valid) return `재전송: 0~${catalog.maxRetries} 회`;
   if (!$('seed').validity.valid) return '난수 시작값: 0~2147483647';
-  if (!$('end').validity.valid) return '종료: 1~3,600초 또는 빈칸';
+  if (!$('end').validity.valid) return '종료: 1~3,600 초 또는 빈칸';
   if (s.duration && s.duration < lastPlan()) return '마지막 일정보다 늦게 종료하세요.';
   if (flowInputs.some(id => !$(id).closest('label').hidden && !$(id).validity.valid)) return '흐름 설정을 확인하세요.';
   if (flows().some(f => f.pattern.until != null && f.pattern.until <= f.pattern.at)) return '중단 시각을 확인하세요.';
-  if (link(selected) && (!$('capacity').validity.valid || !$('slots').validity.valid)) return '용량 1~1,000 · 대기열 1~64칸';
+  if (link(selected) && (!$('capacity').validity.valid || !$('slots').validity.valid)) return '용량 1~1,000 · 대기열 1~64 칸';
   if (node(selected)) {
     const name = $('name').value.trim();
     if (!validName.test(name))
@@ -639,7 +639,7 @@ function inspect(view, faults) {
     else if (schedule && s.duration && millis('at') + millis('duration') > s.duration) invalid = '실행 시간 안으로 정하세요.';
     else if (schedule && view?.summary.reserved >= 100) invalid = '대기·진행 중인 예약은 100개까지 가능합니다.';
     else if (schedule && !view && s.faults.length >= 10000) invalid = '장애 일정은 10,000개까지 저장할 수 있습니다.';
-    else if (schedule && !$('duration').validity.valid) invalid = '기간은 0.001초 이상입니다.';
+    else if (schedule && !$('duration').validity.valid) invalid = '기간은 0.001 초 이상입니다.';
   }
   $('inject').disabled = !!invalid;
   return invalid;
@@ -672,7 +672,7 @@ function render() {
     panel.classList.toggle('right', item.offsetLeft > graph.clientWidth / 2);
     panel.classList.toggle('lower', item.offsetTop < graph.clientHeight * .43);
   }
-  update('incidents', faults.map(f => `<div class="row" data-kind="${f.type}"><b>${targetText(f.target)} · ${faultText(f)}</b>${f.duration ? `${seconds(f.at+f.duration)}초까지` : live() ? `<button data-clear="${f.fid}" ${pending ? 'disabled' : ''}>${catalog.faults[f.type].clear}</button>` : ''}</div>`).join(''));
+  update('incidents', faults.map(f => `<div class="row" data-kind="${f.type}"><b>${targetText(f.target)} · ${faultText(f)}</b>${f.duration ? `${seconds(f.at+f.duration)} 초까지` : live() ? `<button data-clear="${f.fid}" ${pending ? 'disabled' : ''}>${catalog.faults[f.type].clear}</button>` : ''}</div>`).join(''));
   $('history').hidden = !frame;
   $('partition').hidden = !!archive || !!batchId;
   $('partition').disabled = s.nodes.length < 2 || (frozen && !live()) || !!pending;
@@ -688,7 +688,7 @@ function render() {
   }
   $('status').textContent = start ? states.starting : pending?.path === 'stop' ? '중지 중'
     : error ? `${error.node} ${error.startup ? '기동 실패' : '실행 오류'}` : states[r?.status] || '실행 전';
-  if (live() && !pending) $('status').textContent = `실행 중　${seconds(r.elapsed)}초`;
+  if (live() && !pending) $('status').textContent = `실행 중　${seconds(r.elapsed)} 초`;
   $('status').dataset.state = past ? 'replay' : error ? 'error' : start ? 'starting' : pending?.path === 'stop' ? 'draining' : r?.status || '';
   $('run').textContent = busy ? '실행 중지' : '실행';
   if (past) $('status').textContent = `${archive ? '기록' : '다시 보기'} · 읽기 전용`;
@@ -770,13 +770,13 @@ function render() {
       const group = view.byFlow[x.id];
       const waiting = [...n.pending.values()].filter(e => e.flow === x.id).length;
       const rule = catalog.reliability[x.reliability || s.reliability || 'hop'];
-      return `${x.id} · ${n.status === 'running' ? pathText(n.tables[x.id]?.path || []) : states[n.status]}　${rule} · 출발지 ACK 대기 ${waiting} · 최근 ${group.rate}건/초`;
+      return `${x.id} · ${n.status === 'running' ? pathText(n.tables[x.id]?.path || []) : states[n.status]}　${rule} · 출발지 ACK 대기 ${waiting} · 최근 ${group.rate} 건/초`;
     }).join('\n') : frozen ? '확인 중' : '실행 후 표시');
   update('pair', `<b>${f.id}</b> · <span>${f.source || '—'}</span> → <span>${f.destination || '—'}</span>`);
 
 
-  update('shares', view && flows().length > 1 ? '최근 2초 도착 ' + Object.entries(groups).map(([id,x]) =>
-    `<button data-scope="${id}" aria-pressed="${id === scope}">${gauge(x.rate,rate)}${id} · ${x.rate}건/초 · ${rate ? Math.round(100*x.rate/rate)+'%' : '—'}</button>`).join('') : '');
+  update('shares', view && flows().length > 1 ? '최근 2 초 도착 ' + Object.entries(groups).map(([id,x]) =>
+    `<button data-scope="${id}" aria-pressed="${id === scope}">${gauge(x.rate,rate)}${id} · ${x.rate} 건/초 · ${rate ? Math.round(100*x.rate/rate)+' %' : '—'}</button>`).join('') : '');
   $('batch').hidden = $('delivery').value !== 'batch';
   $('repeat').hidden = $('delivery').value !== 'repeat';
   const repeat = !past && r?.repeats?.[f.id];
@@ -794,8 +794,8 @@ function render() {
   const counts = view?.counts;
   update('totals', counts ? `${view.flow || '전체'} · 보냄 ${counts.send}　도착 ${counts.deliver}　재전송 ${counts.retry}` : '');
   const latest = view?.latest;
-  update('packet', !past && badAmount ? ($('batch').hidden ? '간격: 100~10,000 ms' : '묶음: 2~20건') : latest
-    ? `${seconds(latest.t)}초　${latest.kind === 'deliver' ? `<span class="arrival">도착 · ${latest.ms} ms</span>` : latest.kind === 'send' ? '전송' : '재전송 한도 도달'} <button data-packet="${latest.id}" data-flow="${latest.flow || ''}">${latest.flow || ''} #${latest.id} 추적 ›</button>`
+  update('packet', !past && badAmount ? ($('batch').hidden ? '간격: 100~10,000 ms' : '묶음: 2~20 건') : latest
+    ? `${seconds(latest.t)} 초　${latest.kind === 'deliver' ? `<span class="arrival">도착 · ${latest.ms} ms</span>` : latest.kind === 'send' ? '전송' : '재전송 한도 도달'} <button data-packet="${latest.id}" data-flow="${latest.flow || ''}">${latest.flow || ''} #${latest.id} 추적 ›</button>`
     : running ? '아직 보낸 패킷이 없습니다.' : '');
   if (batchId) for (const button of main.querySelectorAll('[data-packet]')) button.disabled = true;
 }
@@ -818,17 +818,17 @@ function lastPlan() {
   return end;
 }
 function plans() {
-  const items = s.faults.map((f, i) => `<div>${seconds(f.at)}–${seconds(f.at + f.duration)}초
+  const items = s.faults.map((f, i) => `<div>${seconds(f.at)}–${seconds(f.at + f.duration)} 초
     <b>${targetText(f.target)} · ${faultText(f)}</b><button data-remove="${i}">삭제</button></div>`);
-  if (s.sends?.length) items.push(`<div>전송 ${s.sends.reduce((n, x) => n + x.count, 0)}건
-    <details><summary>시각별 전송</summary>${s.sends.map((x, i) => `<div>${x.flow || flows()[0].id} · ${seconds(x.at)}초 · ${x.count}건
+  if (s.sends?.length) items.push(`<div>전송 ${s.sends.reduce((n, x) => n + x.count, 0)} 건
+    <details><summary>시각별 전송</summary>${s.sends.map((x, i) => `<div>${x.flow || flows()[0].id} · ${seconds(x.at)} 초 · ${x.count} 건
     <button data-unsend="${i}">삭제</button></div>`).join('')}</details><button data-unsend="all">전송 일정 비우기</button></div>`);
   for (const f of flows()) {
     const p = f.pattern;
-    if (p.type === 'repeat') items.push(`<div>${f.id} · ${seconds(p.at)}–${p.until ? seconds(p.until)+'초' : '종료'} · ${p.interval} ms마다</div>`);
-    if (['batch','single'].includes(p.type)) items.push(`<div>${f.id} · ${seconds(p.at)}초 · ${p.count || 1}건</div>`);
+    if (p.type === 'repeat') items.push(`<div>${f.id} · ${seconds(p.at)}–${p.until ? seconds(p.until)+' 초' : '종료'} · ${p.interval} ms마다</div>`);
+    if (['batch','single'].includes(p.type)) items.push(`<div>${f.id} · ${seconds(p.at)} 초 · ${p.count || 1} 건</div>`);
   }
-  s.repeats?.forEach((p,i) => items.push(`<div>${p.flow} · ${seconds(p.at)}–${seconds(p.until)}초 · ${p.interval} ms마다 <button data-period="${i}">삭제</button></div>`));
+  s.repeats?.forEach((p,i) => items.push(`<div>${p.flow} · ${seconds(p.at)}–${seconds(p.until)} 초 · ${p.interval} ms마다 <button data-period="${i}">삭제</button></div>`));
   update('plans', items.join('') || '예약된 일정이 없습니다.');
   $('scheduleFault').disabled = !s.nodes.length;
   $('sendAt').disabled = $('delivery').value === 'repeat';
@@ -886,7 +886,7 @@ function trialPlan() {
     if (p.type === 'repeat') count += Math.ceil(((p.until || duration) - p.at) / p.interval);
     else if (p.type !== 'manual') count += p.count || 1;
   }
-  $('trialInfo').textContent = `한 번에 장애 ${s.faults.length}건 · 전송 예정 ${count}건` + (count ? '' : ' · 패킷 없이 경로만 비교합니다.');
+  $('trialInfo').textContent = `한 번에 장애 ${s.faults.length} 건 · 전송 예정 ${count} 건` + (count ? '' : ' · 패킷 없이 경로만 비교합니다.');
 }
 $('trialEnd').oninput = $('trialInterval').oninput = trialPlan;
 $('fromRecords').onclick = () => records.list();
@@ -945,7 +945,7 @@ async function copy(key, range) {
     if (previous) load(previous.scenario, previous.mode);
     remember();
     load(scenario);
-    if (range) notice(`${seconds(range[0])}–${seconds(range[1])}초를 0초부터 복사했습니다. 경계에 걸친 장애는 구간 안의 시간만 남겼습니다.`);
+    if (range) notice(`${seconds(range[0])}–${seconds(range[1])} 초를 0 초부터 복사했습니다. 경계에 걸친 장애는 구간 안의 시간만 남겼습니다.`);
   } catch (e) { notice(e.message); }
 }
 const records = review(api, openRecord, copy, () => scope);
@@ -1094,7 +1094,7 @@ async function poll(initial = false) {
         notice('실행이 끝나 편집하던 초안으로 돌아왔습니다. 결과는 실행 기록에서 볼 수 있습니다.');
         return;
       }
-      if (frame.summary.recordingError != null) notice(`${seconds(frame.summary.recordingError)}초에 기록 중단 · 저장 공간을 확인하세요.`);
+      if (frame.summary.recordingError != null) notice(`${seconds(frame.summary.recordingError)} 초에 기록 중단 · 저장 공간을 확인하세요.`);
       if (!busy && !past && selected === partition) select();
       else render();
     }

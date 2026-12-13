@@ -21,7 +21,7 @@ function row(e, trace) {
     const inbound = ['receive', 'duplicate', 'ack', 'relayAck'].includes(e.kind);
     where = inbound ? `${e.peer} → ${e.node}` : `${e.node} → ${e.peer}`;
   }
-  if (e.kind === 'drained' && e.remaining.length) text = `대기 시간 초과 · 미완료 ${e.remaining.length}건`;
+  if (e.kind === 'drained' && e.remaining.length) text = `대기 시간 초과 · 미완료 ${e.remaining.length} 건`;
   if (e.kind === 'deliver') text = `도착 · ${e.ms} ms`;
   if (e.kind === 'retry') text = `재시도 ${e.attempt}`;
   if (e.kind === 'flight') text = e.service || e.wait ? `${e.frame} 대기 ${e.wait} ms · 처리 ${+e.service.toFixed(2)} ms` : `${e.frame} · ${e.ms} ms`;
@@ -30,7 +30,7 @@ function row(e, trace) {
   if (e.kind === 'drop') text = `${e.frame || ''} ${reasons[e.reason] || kinds[e.reason] || '버림'}`;
   if (e.kind === 'effect') text = `${e.frame} · ${kinds[e.effect]}${e.extra != null ? ` +${e.extra} ms` : e.taken ? ' 적용' : ' 미적용'}`;
   text = text.replace(/^DATA\b/, '데이터');
-  return `<div class="event"><button data-time="${e.t}" title="수신 ${seconds(e.t)}초로 이동">${seconds(e.occurred ?? e.t)}초</button>
+  return `<div class="event"><button data-time="${e.t}" title="수신 ${seconds(e.t)} 초로 이동">${seconds(e.occurred ?? e.t)} 초</button>
     ${trace ? '' : `<span>${e.id ? packetButton(e.id, e.flow) : e.flow || e.flows?.join(' ') || ''}</span>`}<span>${where}</span><span>${text}</span></div>`;
 }
 
@@ -61,12 +61,12 @@ export function overview(view, horizon, time, trace) {
   const slider = $('moment');
   slider.max = Math.max(1,horizon);
   slider.value = time;
-  $('instant').textContent = `${seconds(time)}초`;
+  $('instant').textContent = `${seconds(time)} 초`;
   $('seek').firstChild.textContent = trace ? '선택 시점' : '실행 시간';
-  $('scale').innerHTML = [0,.25,.5,.75,1].map(p => `<span>${+(p*horizon/1000).toFixed(2)}초</span>`).join('');
+  $('scale').innerHTML = [0,.25,.5,.75,1].map(p => `<span>${+(p*horizon/1000).toFixed(2)} 초</span>`).join('');
   const events = (trace ? trace.steps : view.log).filter(e => trace || ['deliver','route','applied','restore','pause','exit','send','drop'].includes(e.kind));
   $('marks').innerHTML = events.slice(-40).map(e => `<i data-kind="${e.kind}" style="left:${e.t*100/slider.max}%"></i>`).join('');
-  const recent = events.slice(-3).map(e => `<button data-kind="${e.kind}" data-time="${e.t}">${seconds(e.t)}초　${e.id ? '#'+e.id : e.fault ? targetText(e.fault.target) : e.node} ${e.kind === 'route' ? '경로 변경' : e.kind === 'deliver' ? '도착' : e.kind === 'drop' ? '버림' : labels[e.kind]}</button>`).join('');
+  const recent = events.slice(-3).map(e => `<button data-kind="${e.kind}" data-time="${e.t}">${seconds(e.t)} 초　${e.id ? '#'+e.id : e.fault ? targetText(e.fault.target) : e.node} ${e.kind === 'route' ? '경로 변경' : e.kind === 'deliver' ? '도착' : e.kind === 'drop' ? '버림' : labels[e.kind]}</button>`).join('');
   const strip = $('recent');
   const html = recent || '아직 전송이나 경로 변경이 없습니다.';
   if (strip.innerHTML !== html) {
@@ -85,9 +85,9 @@ export function journey(trace, index) {
   $('traceTitle').querySelector('span').innerHTML = `${trace.flow || ''}　${delivery ? `<span class="arrival">도착 · ${delivery.ms} ms</span>` : '도착 기록 없음'}`;
   $('previousHop').disabled = index <= 0;
   $('nextHop').disabled = index >= steps.length-1;
-  $('retriesNote').textContent = `재전송 ${hops.filter(e => e.kind === 'retry').length}회`;
+  $('retriesNote').textContent = `재전송 ${hops.filter(e => e.kind === 'retry').length} 회`;
   const at = e => e.kind === 'send' ? '출발' : e.kind === 'duplicate' ? '중복' : e.node === delivery?.node ? '도착' : '수신';
-  const html = steps.map((e,i) => `<button data-hop="${i}" aria-current="${index===i}"><i>${i}</i><b>${e.node}</b><span>${at(e,i)}</span>${seconds(stamp(e))}초${i && steps[i-1].node === e.peer && stamp(e)>=stamp(steps[i-1]) ? `<small>${stamp(e)-stamp(steps[i-1])} ms</small>` : ''}</button>`).join('');
+  const html = steps.map((e,i) => `<button data-hop="${i}" aria-current="${index===i}"><i>${i}</i><b>${e.node}</b><span>${at(e,i)}</span>${seconds(stamp(e))} 초${i && steps[i-1].node === e.peer && stamp(e)>=stamp(steps[i-1]) ? `<small>${stamp(e)-stamp(steps[i-1])} ms</small>` : ''}</button>`).join('');
   const list = $('steps');
   if (list.innerHTML !== html) {
     list.innerHTML = html || '수신한 홉이 없습니다. 전체 사건에서 전송 상태를 확인하세요.';
@@ -104,13 +104,13 @@ export function journey(trace, index) {
   const note = $('hopNote');
   note.style.left = `clamp(130px,${pick.offsetLeft + $('graph').offsetLeft}px,100% - 130px)`;
   note.style.top = `${pick.offsetTop+$('graph').offsetTop + (pick.offsetTop<115 ? 67 : -130)}px`;
-  note.innerHTML = `<b>${index}홉　${current.node} ${at(current,index)}</b>${seconds(stamp(current))}초${steps[index+1] ? `　다음 기록 ${steps[index+1].node}` : ''}`;
+  note.innerHTML = `<b>${index} 홉　${current.node} ${at(current,index)}</b>${seconds(stamp(current))} 초${steps[index+1] ? `　다음 기록 ${steps[index+1].node}` : ''}`;
 }
 
 function schedule(entry, clipped) {
   const { at, duration, start, end, missed, requested } = entry;
-  const plan = duration ? `예약 ${seconds(at)}–${seconds(at + duration)}초` : '즉시';
-  const actual = missed ? (entry.unconfirmed ? '적용 확인 전 종료' : '놓침') : start != null ? `적용 ${seconds(start)}${end != null ? '–' + seconds(end) : ''}초`
+  const plan = duration ? `예약 ${seconds(at)}–${seconds(at + duration)} 초` : '즉시';
+  const actual = missed ? (entry.unconfirmed ? '적용 확인 전 종료' : '놓침') : start != null ? `적용 ${seconds(start)}${end != null ? '–' + seconds(end) : ''} 초`
     : requested != null ? '적용 중' : '대기';
   const error = duration && start != null ? ` · 시작 ${start - at >= 0 ? '+' : ''}${start - at} ms` : '';
   return `<div class="${entry.observed ? 'measured' : ''}"><button data-fault="${entry.fid}">${entry.fid}. ${targetText(entry.target)} · ${faultText(entry)}</button>
@@ -191,7 +191,7 @@ export function timeline(frame, cursor, elapsed = frame.summary.elapsed, arrival
     range = focus = null;
   }
   const time = cursor ?? elapsed;
-  $('clock').textContent = `${frame.flow ? frame.flow+' · ' : ''}${cursor == null ? '' : '다시 보기 · '}${seconds(time)}초`;
+  $('clock').textContent = `${frame.flow ? frame.flow+' · ' : ''}${cursor == null ? '' : '다시 보기 · '}${seconds(time)} 초`;
   faults = [...frame.faults.values()].sort((a,b) => at(a)-at(b));
   all = faults.reduce((max, f) => f.duration ? Math.max(max, f.at+f.duration) : max, Math.max(1, elapsed));
   const [left,right] = range || [0, all], span = right-left;
@@ -200,13 +200,13 @@ export function timeline(frame, cursor, elapsed = frame.summary.elapsed, arrival
   slider.min = left;
   slider.max = right;
   slider.value = time;
-  slider.setAttribute('aria-valuetext', `${seconds(time)}초`);
+  slider.setAttribute('aria-valuetext', `${seconds(time)} 초`);
   $('cursor').hidden = time < left || time > right;
   $('cursor').style.left = pct(time);
   $('fit').disabled = !range;
   $('earlier').disabled = $('later').disabled = !faults.length;
   $('clip').disabled = !elapsed || right > elapsed || ['running','starting','draining'].includes(frame.summary.status);
-  $('clip').textContent = range ? `${+(span/1000).toFixed(3)}초 구간 복사` : '전체 복사';
+  $('clip').textContent = range ? `${+(span/1000).toFixed(3)} 초 구간 복사` : '전체 복사';
   const lanes = [], bands = [], rows = [], names = [];
   for (const f of faults) {
     const a = f.at ?? f.requested, end = f.duration ? a+f.duration : f.end ?? elapsed;
@@ -233,5 +233,5 @@ export function timeline(frame, cursor, elapsed = frame.summary.elapsed, arrival
   $('latency').innerHTML = `<b>지연 (ms)</b><span>${top}</span><span>${top/2}</span><span>0</span>
     <svg viewBox="${left} 0 ${span} 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="${points.join(' ')}"/>
     <path d="${points.map((p,i) => `M${p}v${(arrivals[i].ms-arrivals[i].low)*100/top}`).join('')}"/></svg>${sample}`;
-  $('ticks').innerHTML = [0,.25,.5,.75,1].map((p) => `<span>${+seconds(left+span*p)}초</span>`).join('');
+  $('ticks').innerHTML = [0,.25,.5,.75,1].map((p) => `<span>${+seconds(left+span*p)} 초</span>`).join('');
 }

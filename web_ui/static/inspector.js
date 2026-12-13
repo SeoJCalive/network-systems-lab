@@ -17,7 +17,7 @@ function routing(mode, target, route, rows) {
 
 function queue(node, peer, capacity) {
   const slots = node.queues.get(peer) || [];
-  return `${slots.length} / ${capacity}칸<div class="slots">${Array.from({ length: capacity }, (_, i) => {
+  return `${slots.length} / ${capacity} 칸<div class="slots">${Array.from({ length: capacity }, (_, i) => {
     const item = slots[i];
     return `<span class="${item ? 'filled' : ''}">${!item ? '–' : !item.id ? item.frame : (item.frame === 'ACK' ? 'ACK ' : '') + packetButton(item.id, item.flow || 'F1')}</span>`;
   }).join('')}</div>`;
@@ -67,13 +67,13 @@ export function nodeDetails(frame, id, state) {
     if (a === id || b === id) peers.push(a === id ? b : a);
   }
   const paused = n.status === 'paused';
-  const last = paused ? `<b>정지 ${n.pausedAt == null ? '기록 없음' : seconds(n.pausedAt) + '초'}</b>` : '';
+  const last = paused ? `<b>정지 ${n.pausedAt == null ? '기록 없음' : seconds(n.pausedAt) + ' 초'}</b>` : '';
   const columns = ['이웃', 'TCP · 내 포트 → 상대 포트', '비용 (ms)'];
   if (paused) columns.push('마지막 신호');
   const sockets = table(columns, peers.map((p) => {
     const sock = n.sockets.get(p);
     const row = [p, sock ? `연결 ${sock.local} → ${sock.remote}` : '미연결', n.table?.costs[p] ?? '도달 불가'];
-    if (paused) row.push(n.signals?.[p] == null ? '기록 없음' : `${seconds(n.signals[p])}초`);
+    if (paused) row.push(n.signals?.[p] == null ? '기록 없음' : `${seconds(n.signals[p])} 초`);
     return row;
   }));
   const queues = table(['이웃', '전송 대기열', '초과'], peers.map(p => {
@@ -87,13 +87,13 @@ export function nodeDetails(frame, id, state) {
   const s = frame.scenario;
   const schemes = (s.flows || [{id:'F1'}]).filter(f => !frame.flow || frame.flow === f.id).map(f => {
     const k = f.reliability || s.reliability || 'hop';
-    return `${f.id} · ${catalog.reliability[k]}${k === 'none' ? '' : ` · 최대 ${s.retries ?? 3}회 · ${s.timeout} ms`}`;
+    return `${f.id} · ${catalog.reliability[k]}${k === 'none' ? '' : ` · 최대 ${s.retries ?? 3} 회 · ${s.timeout} ms`}`;
   });
   return `<div>${info}</div><div>${schemes.join('<br>')}</div>${last}${peers.length ? sockets : '이웃 없음'}
     ${routes.join('')}${peers.length ? queues : ''}
     <div class="ids"><b>ACK 대기 ${waiting.length}</b>${waiting.join('')}</div>
-    <div class="ids"><b>처리한 패킷 ${n.processed}건</b>${n.seen.slice().reverse().map(i => packetButton(i, n.seenFlows[i])).join('')}
-    ${n.processed > 40 ? '최근 40건' : ''}</div>`;
+    <div class="ids"><b>처리한 패킷 ${n.processed} 건</b>${n.seen.slice().reverse().map(i => packetButton(i, n.seenFlows[i])).join('')}
+    ${n.processed > 40 ? '최근 40 건' : ''}</div>`;
 }
 
 export function linkDetails(frame, id, link, faults) {
@@ -120,7 +120,7 @@ export function linkDetails(frame, id, link, faults) {
   return `<h3>TCP ${frame.connections.has(id) ? '연결됨' : '미연결'}<span>지연 ${ms + extra} ms</span></h3>
     ${extra ? `<div>기본 ${ms} ms · ${kinds.latency} ${extra} ms</div>` : ''}
     ${table(['노드', '내 포트 → 상대 포트'], rows)}
-    <h3>공유 대기열 · 모든 흐름<span>${link.capacity ? `${link.capacity}프레임/초` : '무제한'}</span></h3>
+    <h3>공유 대기열 · 모든 흐름<span>${link.capacity ? `${link.capacity} 프레임/초` : '무제한'}</span></h3>
     ${directions.join('')}
     <h3>전송 내역<span>모든 흐름</span></h3>
     <div>장애 적용 · ${link.control ? '이웃 제어 메시지도 포함' : '데이터·ACK만'}</div>

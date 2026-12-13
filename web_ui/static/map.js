@@ -276,7 +276,7 @@ export function topology(root, s, clear) {
       }
       fault.hidden = !f;
       if (f) {
-        fault.firstChild.textContent = kinds[f.type] + (f.duration ? ` · ${seconds(f.at+f.duration)}초까지` : '');
+        fault.firstChild.textContent = kinds[f.type] + (f.duration ? ` · ${seconds(f.at+f.duration)} 초까지` : '');
         fault.lastChild.hidden = !canClear || f.duration != null || f.type === 'partition';
         fault.lastChild.textContent = f.type === 'pause' ? '재개' : f.type === 'down' ? '재시작' : '해제';
         fault.lastChild.onclick = () => clear(f.target);

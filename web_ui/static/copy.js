@@ -40,6 +40,6 @@ export function faultText(f) {
   const direction = f.sender ? ` ${f.sender} → ${f.target.split(':').find(n => n !== f.sender)}` : '';
   const o = f.observed;
   const observed = !o ? '' : o.low != null ? ` · 관측 ${o.low}–${o.high} ms`
-    : ` · ${o.taken}/${o.trials} ${direction ? '차단' : `(${(o.taken*100/o.trials).toFixed(1)}%)`}`;
+    : ` · ${o.taken}/${o.trials} ${direction ? '차단' : `(${(o.taken*100/o.trials).toFixed(1)} %)`}`;
   return (f.ackOnly ? 'ACK ' : '') + kinds[f.type] + direction + value + observed;
 }
