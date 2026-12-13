@@ -395,8 +395,8 @@ td,th { padding:7px 6px; border-block:var(--rule); }
 #plot { position: relative; margin: 16px 31px 42px 82px; font-size: 12px; user-select: none; }
 #history .timeline .row { justify-content:flex-start; }
 .timeline .legend { font-size:13px; color:var(--muted); }
-.legend::before,.legend::after { content:''; display:inline-block; width:20px; vertical-align:middle; margin-inline:6px; border-top:2px dashed var(--amber); }
-.legend::after { border-top:4px solid #c56617; }
+.legend span::before { content:''; display:inline-block; width:20px; vertical-align:middle; margin-inline:6px; border-top:2px dashed var(--amber); }
+.legend span+span::before { border-top:4px solid #c56617; }
 #history .zoom { gap:10px 18px; margin:10px 0 16px; }
 #history .zoom .row { gap:6px; }
 .zoom button { font-size: 13px; min-height: 32px; padding: 4px 7px; }
