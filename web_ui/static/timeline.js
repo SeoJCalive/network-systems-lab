@@ -1,4 +1,4 @@
-import { seconds, pathText, faultText, targetText, packetButton, kinds } from './copy.js';
+import { seconds, pathText, faultText, targetText, packetButton, kinds, gauge } from './copy.js';
 
 const $ = (id) => document.getElementById(id);
 const labels = {
@@ -62,12 +62,20 @@ export function overview(view, horizon, time, trace) {
   slider.max = Math.max(1,horizon);
   slider.value = time;
   $('instant').textContent = `${seconds(time)}초`;
+  $('instant').style.setProperty('--turn',`${(time % 60000)/60000}turn`);
   $('seek').firstChild.textContent = trace ? '선택 시점' : '실행 시간';
   $('scale').innerHTML = [0,.25,.5,.75,1].map(p => `<span>${+(p*horizon/1000).toFixed(2)}초</span>`).join('');
   const events = (trace ? trace.steps : view.log).filter(e => trace || ['deliver','route','applied','restore','pause','exit','send','drop'].includes(e.kind));
   $('marks').innerHTML = events.slice(-40).map(e => `<i data-kind="${e.kind}" style="left:${e.t*100/slider.max}%"></i>`).join('');
-  const recent = events.slice(-3).map(e => `<button data-time="${e.t}">${seconds(e.t)}초　${e.id ? '#'+e.id : e.fault ? targetText(e.fault.target) : e.node} ${e.kind === 'route' ? '경로 변경' : e.kind === 'deliver' ? '도착' : e.kind === 'drop' ? '버림' : labels[e.kind]}</button>`).join('');
-  if ($('recent').innerHTML !== recent) $('recent').innerHTML = recent || '아직 전송이나 경로 변경이 없습니다.';
+  const recent = events.slice(-3).map(e => `<button data-kind="${e.kind}" data-time="${e.t}">${seconds(e.t)}초　${e.id ? '#'+e.id : e.fault ? targetText(e.fault.target) : e.node} ${e.kind === 'route' ? '경로 변경' : e.kind === 'deliver' ? '도착' : e.kind === 'drop' ? '버림' : labels[e.kind]}</button>`).join('');
+  const strip = $('recent');
+  const html = recent || '아직 전송이나 경로 변경이 없습니다.';
+  if (strip.innerHTML !== html) {
+    strip.innerHTML = html;
+    if (!trace && view.summary.status === 'running' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      strip.lastElementChild?.animate({ transform:['translateX(7px)','none'], opacity:[.55,1] },180);
+    }
+  }
 }
 
 export function journey(trace, index) {
@@ -75,12 +83,13 @@ export function journey(trace, index) {
   const stamp = e => e.occurred ?? e.t;
   const current = steps[index];
   $('traceTitle').querySelector('h2').textContent = `패킷 #${trace.id}`;
-  $('traceTitle').querySelector('span').textContent = `${trace.flow || ''}　${delivery ? `도착 · ${delivery.ms} ms` : '도착 기록 없음'}`;
+  $('traceTitle').querySelector('span').innerHTML = `${trace.flow || ''}　${delivery ? `<span class="arrival">도착 · ${delivery.ms} ms${gauge(delivery.ms,Math.max(1000,delivery.ms))}</span>` : '도착 기록 없음'}`;
   $('previousHop').disabled = index <= 0;
   $('nextHop').disabled = index >= steps.length-1;
   $('retriesNote').textContent = `재전송 ${hops.filter(e => e.kind === 'retry').length}회`;
   const at = e => e.kind === 'send' ? '출발' : e.kind === 'duplicate' ? '중복' : e.node === delivery?.node ? '도착' : '수신';
-  const html = steps.map((e,i) => `<button data-hop="${i}" aria-current="${index===i}"><i>${i}</i><b>${e.node}</b><span>${at(e,i)}</span>${seconds(stamp(e))}초${i && steps[i-1].node === e.peer && stamp(e)>=stamp(steps[i-1]) ? `<small>${stamp(e)-stamp(steps[i-1])} ms</small>` : ''}</button>`).join('');
+  const total = steps.length && stamp(steps.at(-1))-stamp(steps[0]);
+  const html = steps.map((e,i) => `<button data-hop="${i}" aria-current="${index===i}"><i>${i}</i><b>${e.node}</b><span>${at(e,i)}</span>${seconds(stamp(e))}초${i && steps[i-1].node === e.peer && stamp(e)>=stamp(steps[i-1]) ? `<small>${stamp(e)-stamp(steps[i-1])} ms${gauge(stamp(e)-stamp(steps[i-1]),total)}</small>` : ''}</button>`).join('');
   const list = $('steps');
   if (list.innerHTML !== html) {
     list.innerHTML = html || '수신한 홉이 없습니다. 전체 사건에서 전송 상태를 확인하세요.';
@@ -97,7 +106,7 @@ export function journey(trace, index) {
   const note = $('hopNote');
   note.style.left = `clamp(130px,${pick.offsetLeft + $('graph').offsetLeft}px,100% - 130px)`;
   note.style.top = `${pick.offsetTop+$('graph').offsetTop + (pick.offsetTop<115 ? 67 : -130)}px`;
-  note.innerHTML = `<b>${index}홉　${current.node} ${at(current,index)}</b>${seconds(stamp(current))}초${steps[index+1] ? `　다음 기록 ${steps[index+1].node}` : ''}`;
+  note.innerHTML = `<b>${index}홉　${current.node} ${at(current,index)}</b>${seconds(stamp(current))}초${steps[index+1] ? `　다음 기록 ${steps[index+1].node}` : ''}${gauge(stamp(current)-stamp(steps[0]),total)}`;
 }
 
 function schedule(entry, clipped) {

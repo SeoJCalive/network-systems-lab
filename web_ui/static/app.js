@@ -1,4 +1,4 @@
-import { catalog, configure, modes, states, kinds, faultText, pathText, targetText, seconds } from './copy.js';
+import { catalog, configure, modes, states, kinds, faultText, pathText, targetText, seconds, gauge } from './copy.js';
 import { edge, observe, packetTrace, activeFaults, affects } from './trace.js';
 import { review, download } from './review.js';
 import { nodeDetails, linkDetails, nodeBrief, linkBrief } from './inspector.js';
@@ -687,7 +687,8 @@ function render() {
   }
   $('status').textContent = start ? states.starting : pending?.path === 'stop' ? '중지 중'
     : error ? `${error.node} ${error.startup ? '기동 실패' : '실행 오류'}` : states[r?.status] || '실행 전';
-  if (live() && !pending) $('status').textContent = `● 실행 중　${seconds(r.elapsed)}초`;
+  if (live() && !pending) $('status').textContent = `실행 중　${seconds(r.elapsed)}초`;
+  $('status').dataset.state = past ? 'replay' : error ? 'error' : start ? 'starting' : pending?.path === 'stop' ? 'draining' : r?.status || '';
   $('run').textContent = busy ? '실행 중지' : '실행';
   if (past) $('status').textContent = `${archive ? '기록' : '다시 보기'} · 읽기 전용`;
   if (draft) {
@@ -756,19 +757,21 @@ function render() {
   }
   $('validation').textContent = invalid;
   const f = current(), src = running?.nodes.get(f.source);
-  $('route').textContent = error ? (error.startup ? '기동 실패' : '실행 오류')
+  const groups = view?.byFlow || {};
+  const rate = Object.values(groups).reduce((sum, x) => sum + x.rate, 0);
+  update('route', error ? (error.startup ? '기동 실패' : '실행 오류')
     : live() || past ? flows().filter(x => !scope || x.id === scope).map(x => {
       const n = view.nodes.get(x.source);
       const group = view.byFlow[x.id];
       const waiting = [...n.pending.values()].filter(e => e.flow === x.id).length;
       const rule = catalog.reliability[x.reliability || s.reliability || 'hop'];
-      return `${x.id} · ${n.status === 'running' ? pathText(n.tables[x.id]?.path || []) : states[n.status]}　${rule} · 출발지 ACK 대기 ${waiting} · 최근 ${group.rate}건/초`;
-    }).join('\n') : frozen ? '확인 중' : '실행 후 표시';
+      return `${x.id} · ${n.status === 'running' ? pathText(n.tables[x.id]?.path || []) : states[n.status]}　${rule} · 출발지 ACK 대기 ${waiting} · 최근 ${group.rate}건/초 ${gauge(group.rate,rate)}`;
+    }).join('\n') : frozen ? '확인 중' : '실행 후 표시');
   $('pair').textContent = `${f.id} · ${f.source || '—'} → ${f.destination || '—'}`;
-  const groups = view?.byFlow || {};
-  const rate = Object.values(groups).reduce((sum, x) => sum + x.rate, 0);
+
+
   update('shares', view && flows().length > 1 ? '최근 2초 도착 ' + Object.entries(groups).map(([id,x]) =>
-    `<button data-scope="${id}" aria-pressed="${id === scope}">${id} · ${x.rate}건/초 · ${rate ? Math.round(100*x.rate/rate)+'%' : '—'}</button>`).join('') : '');
+    `<button data-scope="${id}" aria-pressed="${id === scope}">${gauge(x.rate,rate)}${id} · ${x.rate}건/초 · ${rate ? Math.round(100*x.rate/rate)+'%' : '—'}</button>`).join('') : '');
   $('batch').hidden = $('delivery').value !== 'batch';
   $('repeat').hidden = $('delivery').value !== 'repeat';
   const repeat = !past && r?.repeats?.[f.id];
@@ -784,10 +787,10 @@ function render() {
   const badAmount = (!$('batch').hidden && !$('amount').validity.valid) || (!$('repeat').hidden && !$('interval').validity.valid);
   $('send').disabled = !live() || !!pending || (!repeat && (src?.status !== 'running' || badAmount));
   const counts = view?.counts;
-  $('totals').textContent = counts ? `${view.flow || '전체'} · 보냄 ${counts.send}　도착 ${counts.deliver}　재전송 ${counts.retry}` : '';
+  update('totals', counts ? `${view.flow || '전체'} · 보냄 ${counts.send}　도착 ${counts.deliver}　재전송 ${counts.retry} ${gauge(counts.deliver,counts.send)}` : '');
   const latest = view?.latest;
   update('packet', !past && badAmount ? ($('batch').hidden ? '간격: 100~10,000 ms' : '묶음: 2~20건') : latest
-    ? `${seconds(latest.t)}초　${latest.kind === 'deliver' ? `도착 · ${latest.ms} ms` : latest.kind === 'send' ? '전송' : '재전송 한도 도달'} <button data-packet="${latest.id}" data-flow="${latest.flow || ''}">${latest.flow || ''} #${latest.id} 추적 ›</button>`
+    ? `${seconds(latest.t)}초　${latest.kind === 'deliver' ? `<span class="arrival">도착 · ${latest.ms} ms${gauge(latest.ms,Math.max(1000,latest.ms))}</span>` : latest.kind === 'send' ? '전송' : '재전송 한도 도달'} <button data-packet="${latest.id}" data-flow="${latest.flow || ''}">${latest.flow || ''} #${latest.id} 추적 ›</button>`
     : running ? '아직 보낸 패킷이 없습니다.' : '');
   if (batchId) for (const button of main.querySelectorAll('[data-packet]')) button.disabled = true;
 }
