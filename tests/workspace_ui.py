@@ -15,7 +15,7 @@ AUDIT = Path(__file__).with_name('overflow.js').read_text(encoding='utf-8')
 
 
 def pseudo(text, code):
-    # Preserve placeholders, punctuation and numeric units in both variants.
+    # Preserve positional placeholders, punctuation and numbers in both variants.
     def replace(match):
         word = match[0]
         if code == 'qps-long':
@@ -24,7 +24,7 @@ def pseudo(text, code):
     return re.sub(r'[A-Za-z]+', replace, text)
 
 
-def test_locales(root):
+def prepare_locales(root):
     # Only the isolated server sees these files. Exercise the real engine and UI together.
     for folder in ('web_ui', 'nw_sim', 'scenarios'):
         shutil.copytree(folder, root / folder, ignore=shutil.ignore_patterns('__pycache__'))
@@ -46,14 +46,20 @@ def exercise(page, url, language, data, failures, output=None):
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.set_default_timeout(5000)
     locate = page.locator
-    click = page.click
+
+    def click(selector, **options):
+        if re.fullmatch('#[a-zA-Z]+', selector) and locate(selector + '.folded').count():
+            page.click('#more')
+            selector = f'#overflow [data-command="{selector[1:]}"]'
+        page.click(selector, **options)
+
     checks = 0
     before = len(failures)
 
     def text(en, ko):
         if language in ('en', 'ko'):
             return ko if language == 'ko' else en
-        if en in data['engine']:
+        if en in ('Pause', 'Terminate', 'Partition', 'Dual paths'):
             return data['engine'][en]
         ui = data['ui']
         if en == 'Nodes 30':
@@ -69,7 +75,7 @@ def exercise(page, url, language, data, failures, output=None):
         assert not errors, errors
         for width, height in SIZES + [(400, 844), (1360, 880)]:
             page.set_viewport_size(dict(width=width, height=height))
-            page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))')
+            page.evaluate('() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(resolve))))')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (name, width)
             if (width, height) in SIZES:
                 checks += 1
@@ -183,7 +189,8 @@ def exercise(page, url, language, data, failures, output=None):
     expect(locate('[data-example=dual]')).to_contain_text(text('Dual paths', '원본 이중 경로'))
     capture('examples')
     click('[data-example=dual]')
-    expect(locate('#nextStep')).to_contain_text('R1B')
+    guide = next(k for k in data['engine'] if 'Agent switches to R1B' in k)
+    expect(locate('#nextStep')).to_contain_text('R1B' if language in ('en', 'ko') else data['engine'][guide])
     capture('example-start')
     click('#configure')
     capture('settings')
@@ -395,7 +402,7 @@ if __name__ == '__main__':
     failures = []
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as playwright:
         root = Path(tmp)
-        codes = test_locales(root)
+        codes = prepare_locales(root)
         browser = playwright.chromium.launch(headless=True, args=['--disable-gpu', '--disable-dev-shm-usage'])
         try:
             for lang in codes:
