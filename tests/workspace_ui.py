@@ -93,10 +93,31 @@ def exercise(page, url, language, output=None):
     expect(locate('#group input').first).to_be_checked()
     click('#inject')
     expect(locate('#plans')).to_contain_text(text('Partition', '망 분할'))
+    # Keep an edited multi-flow experiment and its schedule distinct from a run trace.
+    click('#configure')
+    click('#addFlow')
+    with page.expect_download() as saved:
+        click('#save')
+    file = saved.value
+    assert file.suggested_filename.endswith('.network.json')
+    scenario = json.loads(file.path().read_bytes())
+    assert len(scenario['flows']) == 2 and scenario['faults'][0]['type'] == 'partition'
+    click('#new')
+    with page.expect_file_chooser() as opening:
+        click('#open')
+    opening.value.set_files(dict(name=file.suggested_filename, mimeType='application/json', buffer=file.path().read_bytes()))
+    expect(locate('#plans')).to_contain_text(text('Partition', '망 분할'))
+    expect(locate('#flow option[value=F2]')).to_have_count(1)
+    locate('#networkFile').set_input_files(dict(name='bad.json', mimeType='application/json', buffer=b'{}'))
+    expect(locate('#notice')).to_contain_text(text('Check the experiment file', '실험 파일'))
+    with page.expect_download() as reopened:
+        click('#save')
+    assert json.loads(reopened.value.path().read_bytes()) == scenario
     click('#example')
     expect(locate('[data-example=dual]')).to_contain_text(text('Dual paths', '원본 이중 경로'))
     capture('examples')
     click('[data-example=dual]')
+    expect(locate('#nextStep')).to_contain_text('R1B')
     capture('example-start')
     if output:
         click('#configure')

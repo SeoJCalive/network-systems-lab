@@ -203,9 +203,10 @@ def examples(directory=PRESETS / 'examples'):
     for file in sorted(directory.glob('*.json')):
         doc = json.loads(file.read_text(encoding='utf-8'))
         require(isinstance(doc, dict) and isinstance(doc.get('name'), str) and doc['name'].strip()
-                and isinstance(doc.get('description', ''), str), 'Check the example name.')
+                and isinstance(doc.get('description', ''), str) and isinstance(doc.get('guide', ''), str),
+                'Check the example name.')
         entries[file.stem] = dict(name=doc['name'], description=doc.get('description', ''),
-                                  scenario=validate(doc.get('scenario')))
+                                  guide=doc.get('guide', ''), scenario=validate(doc.get('scenario')))
     return entries
 
 

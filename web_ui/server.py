@@ -109,7 +109,8 @@ class API:
                              reliability={k: r.label for k, r in SCHEMES.items()}, maxRetries=MAX_RETRIES,
                              faults={k: rule.public() for k, rule in FAULTS.items()},
                              metrics={k: dict(label=m.label, unit=m.unit) for k, m in METRICS.items()},
-                             examples={k: dict(name=d['name'], description=d['description']) for k, d in self.catalog.items()}))
+                             examples={k: dict(name=d['name'], description=d['description'], guide=d['guide'])
+                                       for k, d in self.catalog.items()}))
             data['evidence'] = ({k: KOREAN[k] for k in EVIDENCE_TERMS} if lang == 'ko' else
                                 {KOREAN[k]: k for k in EVIDENCE_TERMS})
             return data

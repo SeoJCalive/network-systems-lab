@@ -1,6 +1,7 @@
 {
   "name": "Dual paths",
   "description": "Manual sends · R1 pause and link cut",
+  "guide": "Start the run and send repeatedly. Compare when Agent switches to R1B after R1 pauses and after R1–R2 is cut.",
   "scenario": {
     "version": 1,
     "seed": 42,

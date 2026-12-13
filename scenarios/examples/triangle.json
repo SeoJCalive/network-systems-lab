@@ -1,6 +1,7 @@
 {
   "name": "Direct and alternate paths",
   "description": "Manual sends · Congestion on A–T",
+  "guide": "After Run, send packets before and during congestion on A–T. Does S still send through A?",
   "scenario": {
     "version": 1,
     "seed": 42,

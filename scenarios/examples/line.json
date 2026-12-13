@@ -1,6 +1,7 @@
 {
   "name": "Line topology",
   "description": "Manual sends · Destination ACK loss",
+  "guide": "Send between 1 and 3 seconds. Why does R2 retry even though Monitor received the packet?",
   "scenario": {
     "version": 1,
     "seed": 42,

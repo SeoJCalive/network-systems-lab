@@ -10,7 +10,8 @@ const $ = (id) => document.getElementById(id);
 const languageKey = 'nsl.language';
 const catalogs = {};
 bindStaticCopy(document.body);
-setLanguage(localStorage.getItem(languageKey));
+// Private webviews may have no persistent storage.
+setLanguage(localStorage?.getItem(languageKey));
 $('language').value = language;
 const graph = $('graph');
 const undo = [];
@@ -326,13 +327,20 @@ $('networkFile').onchange = async (e) => {
   e.target.value = '';
   if (!file) return;
   try {
+    if (file.size > 5 * 1024 ** 2) throw Error(tr('Choose a file up to 5 MB.', '5 MB 이하 파일을 선택하세요.'));
     const scenario = await api('network', JSON.parse(await file.text()));
     if (locked()) return;
     remember();
     load(scenario);
-  } catch (error) { notice(tr("Check the network file. ", "망 파일을 확인하세요. ") + error.message); }
+  } catch (error) { notice(tr("Check the experiment file. ", "실험 파일을 확인하세요. ") + error.message); }
 };
-$('save').onclick = () => download(`${s.source}-${s.sink}.network.json`, { ...s, routing: mode });
+$('save').onclick = async () => {
+  try {
+    const scenario = await api('network', { ...s, routing: mode });
+    download(`${scenario.source}-${scenario.sink}.network.json`, scenario);
+    notice();
+  } catch (error) { notice(error.message); }
+};
 for (const id of ['seed', 'remember', 'end', 'control', 'capacity', 'slots', 'limitMiB', 'reliability', 'flowReliability', 'retries']) {
   $(id).oninput = render;
   $(id).onchange = () => {
@@ -739,7 +747,9 @@ function render() {
   $('intro').textContent = `${current().source} → ${current().destination}`;
   $('bottleneck').hidden = !!exampleName || !examples?.bottleneck;
   const automatic = flows().some(f => f.pattern.type !== 'manual') || s.sends?.length || s.repeats?.length;
-  $('nextStep').textContent = automatic ? tr("Start the run to send packets on schedule.", "실행하면 일정에 따라 자동으로 보냅니다.") : tr("Start the run, then select Send to send a packet.", "실행 후 보내기를 눌러 패킷을 전송하세요.");
+  $('nextStep').textContent = catalog.examples[exampleName]?.guide || (automatic
+    ? tr("Start the run to send packets on schedule.", "실행하면 일정에 따라 자동으로 보냅니다.")
+    : tr("Start the run, then select Send to send a packet.", "실행 후 보내기를 눌러 패킷을 전송하세요."));
   $('editFlow').hidden = flows().length === 1;
   $('removeFlow').hidden = $('removeFlow').disabled;
   $('editFlow').parentElement.hidden = frozen && flows().length === 1;
@@ -1021,7 +1031,7 @@ $('language').onchange = async ({ target }) => {
   try {
     const data = await loadCatalog(next);
     setLanguage(next);
-    localStorage.setItem(languageKey, language);
+    localStorage?.setItem(languageKey, language);
     configure(data);
     localizeOptions();
     notice();

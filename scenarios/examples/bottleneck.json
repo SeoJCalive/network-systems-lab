@@ -1,6 +1,7 @@
 {
   "name": "Shared bottleneck",
   "description": "Two flows send 10 packets/s each. Watch A–B, which handles 12 packets/s.",
+  "guide": "Start the run and select A–B. What happens to the queue when 20 packets/s reach a link that handles 12?",
   "scenario": {
     "version": 1, "seed": 42, "duration": null, "timeout": 900, "routing": "dv",
     "flows": [
